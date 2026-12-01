@@ -99,7 +99,7 @@ const workspaceSections = {
       ['achievements','Спортивный разряд (звание)','rank'], ['achievements','ВФСК «ГТО»','gto'],
       ['achievements','Сборная команда','team'], ['achievements','Спортивная секция','section'],
       ['achievements','Спортивное мероприятие','event']
-    ],[['students','Карточка студента'],['groupCard','Карточка группы'],['reports','Сводные данные']]],
+    ],[['armadaResults','Сводная таблица ССК «Армада»'],['achievements','Спортивные записи группы']]],
     "Студент":[[['studentPortal','Группа здоровья и элективная дисциплина']], [['studentPortal','Карточка студента']]],
     "Ответственный исполнитель кафедры ФВ":[[
       ['approvals','Проверка и утверждение регистрации студента','','profile'],
@@ -107,6 +107,7 @@ const workspaceSections = {
     ],[['reports','Сводные данные']]]
 };
 let studentPortalRequest;
+let groupLoadRequest = 0;
 function showRole() {
   const [input, results] = workspaceSections[selectedRole];
   const openMode = [...$('#roleHomeActions').querySelectorAll('details')].findIndex(section=>section.open);
@@ -131,7 +132,8 @@ function render() {
     return `<tr><td>${index + 1}</td><td><div class="student-cell"><span class="avatar">${escapeHtml(initials(student.name))}</span><b>${escapeHtml(student.name)}</b></div></td><td>${escapeHtml(student.health || 'не указана')}</td>${graded?`<td><select class="attendance-grade" data-grade-student="${student.id}"><option value="">Выберите оценку</option>${['Отлично','Хорошо','Удовлетворительно','Неудовлетворительно'].map(grade=>`<option ${student.grade===grade?'selected':''}>${grade}</option>`).join('')}</select></td>`:`<td><div class="attendance-toggle" data-id="${student.id}"><button class="${student.present ? 'on' : ''}" data-set="true">${credit?'Зачет':'Присутствовал'}</button><button class="${!student.present ? 'off' : ''}" data-set="false">${credit?'Не зачет':'Отсутствовал'}</button></div></td>`}</tr>`;
   }).join('');
   $('#healthBody').innerHTML=students.map((student,index)=>`<tr><td>${index+1}</td><td><b>${escapeHtml(student.name)}</b></td><td><select data-health-student="${student.id}" aria-label="Группа здоровья: ${escapeHtml(student.name)}"><option value="" ${!['основная','подготовительная','специальная'].includes(String(student.health).toLowerCase())?'selected':''}>Выберите группу здоровья</option>${['основная','подготовительная','специальная'].map(value=>`<option ${String(student.health).toLowerCase()===value?'selected':''}>${value}</option>`).join('')}</select></td><td><button class="detail-button" data-save-health="${student.id}">Сохранить</button></td></tr>`).join('')||'<tr><td colspan="4" class="empty-state">Список группы пуст.</td></tr>';
-  $('#achievementBody').innerHTML = achievements.map(item => {
+  $('#achievementBody').innerHTML = achievements.filter(item=>item.source==='armada' ||
+    (!item.source && item.details !== 'До поступления в вуз' && item.category !== 'Спортивное достижение')).map(item => {
     const key = categoryKey(item.category);
     const sportOrEvent = key === 'rank' ? item.sport_type : key === 'team' ? item.team_name : key === 'section' ? item.sport_type : key === 'event' ? [item.details,item.event_status].filter(Boolean).join(' · ') : '';
     const distinction = key === 'gto' ? `${item.distinction || ''}${item.age_group ? ` · ${item.age_group}` : ''}` : key === 'rank' ? item.distinction : key === 'team' || key === 'section' ? item.status : [item.participant_role,item.event_result].filter(Boolean).join(' · ');
@@ -237,9 +239,11 @@ function applyStudentFilter() {
   if (query) document.querySelectorAll('#studentsBody tr').forEach((row,index) => { if (!students[index]?.name.toLowerCase().includes(query)) row.hidden=true; });
 }
 async function load() {
+  const request = ++groupLoadRequest;
   const dateValue = $('#lessonDate')?.value || todayLocal();
   const attendanceQuery=activeDiscipline&&activeLessonType?`&discipline=${encodeURIComponent(activeDiscipline)}&lesson_type=${encodeURIComponent(activeLessonType)}`:'';
   const data = await api(`/api/bootstrap?group=${encodeURIComponent(activeGroup)}&date=${encodeURIComponent(dateValue)}${attendanceQuery}`);
+  if (request !== groupLoadRequest) return;
   activeGroup = data.group || activeGroup;
   const attendanceMap = new Map((data.attendance_records || []).map(row => [Number(row.student_id),row]));
   students = (data.students || []).map(student => ({...student,attendance:student.computed_attendance ?? student.attendance,present:Number(attendanceMap.get(Number(student.id))?.present || 0)===1,grade:attendanceMap.get(Number(student.id))?.grade||''}));
@@ -250,6 +254,7 @@ async function load() {
   window.attendanceTrend = data.attendance_trend || [];
   updateGroupLabels();
   render();
+  if ($('#achievements').classList.contains('achievement-entry')) populateAchievementStudents();
 }
 async function loadStudentPortal() {
   const [data,mine]=await Promise.all([api('/api/student-data'),api('/api/my-submissions')]);
@@ -276,26 +281,8 @@ async function loadStudentPortal() {
     : current?.status === 'На проверке' ? 'Этап 2. Группа здоровья и электив отправлены на проверку.'
     : current?.status === 'Подтверждено' ? 'Этап 2 подтверждён. Для следующего семестра можно подать новую заявку.'
     : 'Этап 2. Укажите группу здоровья и элективную дисциплину за семестр.';
-  data.achievements ||= [];
-  data.physical_tests ||= [];
-  const events=data.achievements.filter(item=>categoryKey(item.category)==='event');
-  const ranks=data.achievements.filter(item=>categoryKey(item.category)==='rank');
-  const gto=data.achievements.filter(item=>categoryKey(item.category)==='gto');
-  const teams=data.achievements.filter(item=>categoryKey(item.category)==='team'&&item.status!=='Исключен');
-  const sections=data.achievements.filter(item=>categoryKey(item.category)==='section'&&item.status!=='Исключен');
-  const achievementDetails=data.achievements.map(item=>`<li>${escapeHtml(item.category)}: ${escapeHtml(item.details||item.distinction||item.team_name||item.sport_type||'запись')} · ${escapeHtml(item.status||'')}</li>`).join('');
-  const eventDetails=events.map(item=>`<li>${escapeHtml(item.details||'Мероприятие')} · ${escapeHtml(item.event_status||'статус не указан')} · ${escapeHtml(item.participant_role||'роль не указана')} · ${escapeHtml(item.event_result||'результат не указан')} · ${escapeHtml(displayDate(item.record_date))}</li>`).join('');
-  $('#studentCardData').innerHTML=data.registered?`<div class="detail-grid"><div><span>ФИО</span><b>${escapeHtml(data.student.name)}</b></div><div><span>Дата рождения</span><b>${escapeHtml(displayDate(data.student.birth_date))}</b></div><div><span>Учебная группа</span><b>${escapeHtml(data.student.display_code||data.student.group_code)}</b></div><div><span>Группа здоровья</span><b>${escapeHtml(data.student.health||'не указана')}</b></div><div><span>ВФСК «ГТО»</span><b>${escapeHtml(gto.map(item=>item.distinction).filter(Boolean).join(', ')||'отсутствует')}</b></div><div><span>Спортивное звание (разряд)</span><b>${escapeHtml(ranks.map(item=>item.distinction).filter(Boolean).join(', ')||'отсутствует')}</b></div><div><span>Теория и методика ФКиС</span><b>${escapeHtml(data.student.theory||'не указано')} · дата: ${escapeHtml(displayDate(data.student.theory_date)||'не указана')}</b></div><div><span>Посещаемость ФКиС</span><b>${Number(data.attendance?.present||0)} из ${Number(data.attendance?.total||0)} занятий посещено · критерий процента и баллов не задан</b></div><div><span>Практика ФКиС</span><b>${escapeHtml(data.student.practice||'не указано')}</b></div><div><span>Физическая подготовленность</span><b>${data.physical_tests.map(item=>`${escapeHtml(item.test_category||'группа не указана')} · ${escapeHtml(item.exercise)}: ${escapeHtml(item.result)} (${escapeHtml(item.grade||'норматив не загружен')})`).join('<br>')||'результатов пока нет'}</b></div><div><span>Сборная команда</span><b>${teams.length} · ${escapeHtml(teams.map(item=>item.team_name||'участник').join(', ')||'отсутствует')} · процент и баллы не заданы</b></div><div><span>Спортивная секция</span><b>${sections.length} · ${escapeHtml(sections.map(item=>item.sport_type||'участник').join(', ')||'отсутствует')} · процент и баллы не заданы</b></div><div><span>Участие спортсменом / волонтером</span><b>${events.filter(item=>item.participant_role==='Участник').length} / ${events.filter(item=>item.participant_role==='Волонтер').length} · баллы не заданы<details><summary>Список мероприятий</summary><ul>${eventDetails||'<li>Записей нет.</li>'}</ul></details></b></div><div class="full-detail"><span>Спортивные достижения</span><ul>${achievementDetails||'<li>Нет подтвержденных записей</li>'}</ul></div></div>`:'<p class="empty-state">Карточка появится после подтверждения заявки.</p>';
-  if(data.registered){
-    const grid=$('#studentCardData .detail-grid');
-    const attendanceField=[...grid.children].find(node=>node.querySelector('span')?.textContent==='Посещаемость ФКиС');
-    if(attendanceField)attendanceField.querySelector('b').textContent=`${Number(data.attendance?.present||0)} из ${Number(data.attendance?.total||0)} отмеченных занятий · % от обязательного количества не задан`;
-    const electives = Object.entries(data.electives || {}).map(([term, choice])=>`${term} семестр — ${choice}`).join(' · ');
-    for(const [label,value] of [['Адрес электронной почты',appSession.username],['Вид спорта до поступления',data.student.sport_before||'не указан'],['Элективные дисциплины ФКиС',electives||data.student.elective||'не указана'],['Разряд до поступления',data.student.prior_rank||'не указан'],['ГТО до поступления',data.student.prior_gto||'не указано']]){
-      const field=document.createElement('div');field.innerHTML=`<span>${label}</span><b>${escapeHtml(value)}</b>`;grid.insertBefore(field,grid.querySelector('.full-detail'));
-    }
-    grid.querySelectorAll('div').forEach(field=>{if(field.querySelector('span')?.textContent==='Физическая подготовленность'){field.querySelector('b').innerHTML=data.physical_tests.map(item=>`${escapeHtml(item.test_category||'группа не указана')} · ${escapeHtml(item.exercise)}: ${escapeHtml(item.result)} (${escapeHtml(item.grade||'норматив не загружен')})`).join('<br>')||'результатов пока нет';}});
-  }
+  $('#studentCardData').innerHTML = data.registered ? renderStudentCard(data)
+    : '<p class="empty-state">Карточка появится после подтверждения заявки.</p>';
   $('#mySubmissionList').innerHTML=mine.submissions.map(item=>`<div class="approval-card"><b>${escapeHtml(item.status)}</b><span>${escapeHtml(displayDate(item.created_at))}</span>${item.review_note?`<p>${escapeHtml(item.review_note)}</p>`:''}</div>`).join('')||'<p class="empty-state">Отправленных заявок пока нет.</p>';
 }
 function openStudentSection(mode) {
@@ -332,6 +319,12 @@ async function initializeApp() {
     $('#submissionSemester').add(new Option(`${semester} семестр`,semester));
   }
   ['achievementAgeGroup','editAchievementAgeGroup'].forEach(replaceGtoInput);
+  $('#achievements').append($('#achievementModal'));
+  for (const [prefix, className] of [['achievement','achievement-field'],['editAchievement','edit-achievement-field']]) {
+    $(`#${prefix}Section`).closest('label').insertAdjacentHTML('afterend',
+      `<label class="${className}" data-for="team section">Семестр<input id="${prefix}Semester" type="number" min="1" max="12" step="1"></label>
+       <label class="${className}" data-for="team section">Часов занятий за семестр<input id="${prefix}SemesterHours" type="number" min="0" max="8784" step="any"></label>`);
+  }
   addEventStatusFields();
   $('#achievementStudent').addEventListener('change',()=>{const option=$('#achievementStudent').selectedOptions[0];$('#achievementAgeGroup').value=gtoStageFromBirth(option?.dataset.birth,$('#achievementDate').value)||'';});
   $('#achievementDate').addEventListener('change',()=>{const option=$('#achievementStudent').selectedOptions[0];$('#achievementAgeGroup').value=gtoStageFromBirth(option?.dataset.birth,$('#achievementDate').value)||'';});
@@ -358,6 +351,10 @@ async function initializeApp() {
 }
 window.toast = toast;
 window.setActiveGroup = group => {
+  if (group !== activeGroup) {
+    students = [];
+    if ($('#achievements').classList.contains('achievement-entry')) populateAchievementStudents(true);
+  }
   activeGroup = group;
   localStorage.setItem('fkis-active-group', group);
   updateGroupLabels();
@@ -384,6 +381,7 @@ function go(view, mode, field) {
   $('#groupPickerRow').hidden = !['dashboard','students','attendance','physical','achievements','groupCard','health'].includes(view);
   if (view === 'attendance') resetAttendanceFlow();
   if (view === 'reports') renderConsolidated().catch(error=>toast(error.message));
+  if (view === 'armadaResults') loadArmadaResults();
   if (view === 'approvals') {
     approvalKind = field === 'health_elective' ? field : 'profile';
     $('#approvals h1').textContent = workspaceSections[selectedRole][0].find(action=>action[3]===approvalKind)[1];
@@ -406,40 +404,102 @@ function go(view, mode, field) {
     input?.scrollIntoView({block:'nearest',behavior:'smooth'});
   });
 }
-function studentCard(id) {
-  const student = students.find(item => item.id === Number(id));
-  if (!student) return;
-  selectedStudentId = student.id;
-  const records = achievements.filter(item => item.student_id === student.id);
-  const physical = physicalTests.filter(item => item.student_id === student.id);
-  const events=records.filter(item=>categoryKey(item.category)==='event');
-  const rank=records.filter(item=>categoryKey(item.category)==='rank');
-  const gto=records.filter(item=>categoryKey(item.category)==='gto');
-  const teams=records.filter(item=>categoryKey(item.category)==='team'&&item.status!=='Исключен');
-  const sections=records.filter(item=>categoryKey(item.category)==='section'&&item.status!=='Исключен');
-  const eventList=role=>{const matches=events.filter(item=>item.participant_role===role);return `<details><summary>${matches.length} ${role==='Участник'?'участий спортсменом':'волонтерств'}</summary>${matches.length?matches.map(item=>`<p>${escapeHtml(item.details||'Мероприятие')} · ${escapeHtml(item.event_status||'статус не указан')} · ${escapeHtml(item.event_result||'результат не указан')} · ${escapeHtml(displayDate(item.record_date))}</p>`).join(''):'<p>Записей нет.</p>'}</details>`;};
-  $('#modalStudentName').textContent = student.name;
-  $('#studentDetails').innerHTML = `<div class="detail-grid">
-    <div><span>Учебная группа (ИСУ)</span><b>${escapeHtml(window.groupDisplayName?.(activeGroup) || activeGroup)}</b></div>
-    <div><span>ISU ID</span><b>${escapeHtml(student.isu_id || 'не получен')}</b></div>
-    <div><span>Номер зачетной книжки</span><b>${escapeHtml(student.enrollment_number || 'не получен')}</b></div>
-    <div><span>Дата рождения</span><b>${escapeHtml(displayDate(student.birth_date) === '—' ? '' : displayDate(student.birth_date)) || 'не получена из выгрузки'}</b></div>
-    <div><span>Группа здоровья</span><b>${escapeHtml(student.health || 'не указана')}</b></div>
-    <div><span>ТиМ ФКиС</span><b>${escapeHtml(student.theory || 'не указано')}${student.theory_date ? ` · ${escapeHtml(displayDate(student.theory_date))}` : ''}</b></div>
-    <div><span>Посещаемость ФКиС</span><b>${Number(student.attendance_present_count||0)} из ${Number(student.attendance_records_count||0)} занятий посещено · процент от обязательного количества и дополнительные баллы не заданы</b></div>
-    <div><span>Вид спорта до поступления</span><b>${escapeHtml(student.sport_before||'не указан')}</b></div>
-    <div><span>Элективная дисциплина ФКиС</span><b>${escapeHtml(student.elective||'не указана')}</b></div>
-    <div><span>Практика ФКиС</span><b>${escapeHtml(student.practice || 'не указано')}</b></div>
-    <div><span>ВФСК «ГТО»</span><b>${escapeHtml(gto.map(item=>item.distinction||item.category).join(', ')||'отсутствует')}</b></div>
-    <div><span>Спортивное звание (разряд)</span><b>${escapeHtml(rank.map(item=>item.distinction).filter(Boolean).join(', ')||'отсутствует')}</b></div>
-    <div><span>Сборная команда</span><b>${teams.length} · ${escapeHtml(teams.map(item=>item.team_name||'участник').join(', ')||'отсутствует')} · процент и баллы не заданы</b></div>
-    <div><span>Спортивная секция</span><b>${sections.length} · ${escapeHtml(sections.map(item=>item.sport_type||'участник').join(', ')||'отсутствует')} · процент и баллы не заданы</b></div>
-    <div><span>Физическая подготовленность</span><b>${physical.length ? physical.map(item=>`${escapeHtml(item.test_category||'группа не указана')} · ${escapeHtml(item.exercise)}: ${escapeHtml(item.result)} (${escapeHtml(item.grade||'оценка по нормативу не загружена')})`).join('<br>') : 'результатов пока нет'}</b></div>
-    <div><span>Зачет и дополнительные баллы за посещаемость</span><b>Не рассчитываются: нет утвержденного критерия и правил начисления</b></div>
-    <div><span>Спортивные мероприятия</span><b>${eventList('Участник')}${eventList('Волонтер')}</b></div>
-    <div><span>Спортивные достижения</span><b>${records.length ? records.map(item=>`${escapeHtml(item.category)}: ${escapeHtml(item.details||item.distinction||item.team_name||item.sport_type||'запись')}`).join('<br>') : 'нет подтвержденных записей'}</b></div>
-  </div>`;
+let armadaResultsRequest = 0;
+async function loadArmadaResults(group = '', name = '') {
+  const request = ++armadaResultsRequest;
+  const details = Boolean(group);
+  $('#armadaSummary').hidden = details;
+  $('#armadaGroupDetails').hidden = !details;
+  $('#backToArmadaSummary').hidden = !details;
+  $('#armadaResultsTitle').textContent = details ? `Студенты группы ${name}` : 'Сводная таблица ССК «Армада»';
+  const tbody = $(details ? '#armadaGroupDetails tbody' : '#armadaSummary tbody');
+  const columns = details ? 7 : 9;
+  const message = value => `<tr><td class="empty-state" colspan="${columns}">${escapeHtml(value)}</td></tr>`;
+  tbody.innerHTML = message('Загружаем данные…');
+  try {
+    const data = await api('/api/armada-results' + (details ? `?group=${encodeURIComponent(group)}` : ''));
+    if (request !== armadaResultsRequest) return;
+    const cells = values=>values.map(value=>`<td class="armada-value">${escapeHtml(value || (value===0 ? '0' : '—'))}</td>`).join('');
+    if (details) {
+      const byStudent = new Map();
+      for (const item of data.achievements) {
+        if (!byStudent.has(item.student_id)) byStudent.set(item.student_id,[]);
+        byStudent.get(item.student_id).push(item);
+      }
+      tbody.innerHTML = data.students.map(student=>{
+        const {ranks,gto,teams,sections} = sportRecords(byStudent.get(student.id) || []);
+        const distinctions = records => [...new Set(records.map(item=>item.distinction).filter(Boolean))].join(', ');
+        return `<tr>${cells([student.name,student.health,distinctions(gto),distinctions(ranks),membershipLines(teams,'team_name'),membershipLines(sections,'sport_type')])}<td><button class="detail-button" data-student="${Number(student.id)}" aria-label="Подробнее о студенте ${escapeHtml(student.name)}">Подробнее</button></td></tr>`;
+      }).join('') || message('В группе нет студентов.');
+    } else {
+      tbody.innerHTML = data.rows.map(row=>`<tr>${cells([row.group_name,row.total,row.gto,row.ranks,row.athletes,row.volunteers,row.teams,row.sections])}<td><button class="detail-button" data-armada-group="${escapeHtml(row.group_code)}" data-group-name="${escapeHtml(row.group_name)}" aria-label="Подробнее о группе ${escapeHtml(row.group_name)}">Подробнее</button></td></tr>`).join('') || message('Группы пока не загружены.');
+    }
+  } catch (error) {
+    if (request === armadaResultsRequest) tbody.innerHTML = message(error.message);
+  }
+}
+function sportRecords(records) {
+  const by = key => records.filter(item=>categoryKey(item.category)===key);
+  return {ranks:by('rank'),gto:by('gto'),teams:by('team'),sections:by('section'),
+    athletes:by('event').filter(item=>item.participant_role==='Участник'),
+    volunteers:by('event').filter(item=>['Волонтер','Волонтёр'].includes(item.participant_role))};
+}
+function membershipLines(records, field) {
+  return records.map(item=>{
+    const term = item.semester ? `${item.semester} семестр · ` : '';
+    const hours = item.semester_hours == null ? 'часы не указаны' : `${item.semester_hours} ч`;
+    return `${item[field] || item.details || 'Название не указано'} · ${term}${hours}`;
+  }).join('\n');
+}
+function renderStudentCard(data) {
+  const s = data.student;
+  const {ranks,gto,teams,sections,athletes,volunteers} = sportRecords(data.achievements || []);
+  const list = (items,key) => [...new Set(items.map(item=>item[key]).filter(Boolean))].join(', ');
+  const marks = key => s[key] ? [s[key],s[key+'_date']&&displayDate(s[key+'_date'])].filter(Boolean).join(' · ') : '';
+  const events = items => items.length ? [`Всего: ${items.length}`,...items.map(item=>
+    [item.details,item.event_result,displayDate(item.record_date)].filter(Boolean).join(' · '))].join('\n') : '0';
+  const sectionsData = [
+    ['Исходные данные','Из утверждённых заявок студента',[
+      ['ФИО',s.name],['Дата рождения',displayDate(s.birth_date)],['Учебная группа',s.display_code||s.group_code],
+      ['Группа здоровья',s.approved_health],['Адрес электронной почты',s.email],['ВФСК «ГТО» до поступления',s.prior_gto],
+      ['Спортивное звание (разряд) до поступления',s.prior_rank],
+      ['Спортивное достижение до поступления',s.achievement_text],['Вид спорта до поступления',s.sport_before]
+    ]],
+    ['Учебная деятельность','Электив из заявки студента, результаты из журнала преподавателя',[
+      ['Элективная дисциплина ФКиС',Object.entries(data.electives || {}).map(([term,choice])=>`${term} семестр — ${choice}`).join('\n')],
+      ['Теория и методика ФКиС',marks('theory')],['Практика ФКиС',marks('practice')],
+      ['Посещаемость ФКиС',data.attendance?.total ? `${data.attendance.present || 0} из ${data.attendance.total} отмеченных занятий` : 'Отметок пока нет'],
+      ['Физическая подготовленность',(data.physical_tests || []).map(item=>
+        [item.test_category,`${item.exercise}: ${item.result}`,item.grade,displayDate(item.record_date)].filter(Boolean).join(' · ')).join('\n')]
+    ]],
+    ['Внеучебная деятельность','По сведениям ССК «Армада»',[
+      ['Вид спорта',list(ranks,'sport_type')],['ВФСК «ГТО»',list(gto,'distinction')],
+      ['Спортивное звание (разряд)',list(ranks,'distinction')],
+      ['Участие в спортивных мероприятиях (спортсмен)',events(athletes)],
+      ['Участие в спортивных мероприятиях (волонтёр)',events(volunteers)],
+      ['Сборная команда',membershipLines(teams,'team_name')],['Спортивная секция',membershipLines(sections,'sport_type')]
+    ]]
+  ];
+  return sectionsData.map(([title,source,fields])=>`<section class="student-card-section">
+    <div class="panel-head"><div><h3>${title}</h3><p>${source}</p></div></div>
+    <dl class="student-card-fields">${fields.map(([label,value])=>`<div><dt>${label}</dt><dd>${escapeHtml(value || '—')}</dd></div>`).join('')}</dl>
+  </section>`).join('');
+}
+let studentCardRequest = 0;
+async function studentCard(id) {
+  const request = ++studentCardRequest;
+  selectedStudentId = Number(id);
+  $('#modalStudentName').textContent = 'Карточка студента';
+  $('#studentDetails').textContent = 'Загружаем карточку…';
   $('#studentModal').hidden = false;
+  try {
+    const data = await api(`/api/student-card/${selectedStudentId}`);
+    if (request !== studentCardRequest) return;
+    $('#modalStudentName').textContent = data.student.name;
+    $('#studentDetails').innerHTML = renderStudentCard(data);
+  } catch (error) {
+    if (request === studentCardRequest) $('#studentDetails').textContent = error.message;
+  }
 }
 function fillCategoryFields(prefix, category) {
   const key = categoryKey(category);
@@ -466,11 +526,15 @@ function achievementPayload(prefix) {
   const eventResult = formValue(prefix, 'Result');
   const eventStatus = formValue(prefix, 'EventStatus');
   const dateValue = formValue(prefix, 'Date') || todayLocal();
+  const membership = key === 'team' || key === 'section';
+  const semester = membership ? formValue(prefix,'Semester') : '';
+  const hours = membership ? formValue(prefix,'SemesterHours') : '';
   if (!studentId) throw new Error('Выберите студента из списка.');
   if (key === 'rank' && (!sportType || !distinction)) throw new Error('Укажите вид спорта и спортивное звание или разряд.');
   if (key === 'gto' && (!ageGroup || !distinction)) throw new Error('Укажите возрастную ступень и знак ГТО.');
   if (key === 'team' && !teamName) throw new Error('Укажите название сборной команды.');
   if (key === 'section' && !section) throw new Error('Укажите название спортивной секции.');
+  if (membership && (prefix === 'achievement' || semester || hours) && (!semester || !hours)) throw new Error('Укажите семестр и количество часов.');
   if (key === 'event' && !eventName) throw new Error('Укажите наименование спортивного мероприятия.');
   if (key === 'event' && !eventStatus) throw new Error('Укажите статус спортивного мероприятия.');
   const file = $(`#${prefix}Document`).files[0];
@@ -486,6 +550,7 @@ function achievementPayload(prefix) {
       status:formValue(prefix,'Status'), sport_type:key==='rank'?sportType:key==='section'?section:'', distinction:key==='rank'||key==='gto'?distinction:'', age_group:key==='gto'?ageGroup:'',
       order_basis:formValue(prefix,'Order'), participant_role:key==='event'?role:'',
       event_result:key==='event'?eventResult:'', event_status:key==='event'?eventStatus:'', note:key==='event'?formValue(prefix,'Note'):'', team_name:key==='team'?teamName:'',
+      semester, semester_hours:hours,
       document_name:file?.name || '', document_base64:documentBase64,
       remove_document:prefix==='editAchievement' && $('#removeAchievementDocument').checked
     };
@@ -508,6 +573,8 @@ function editAchievement(id) {
   $('#editAchievementAgeGroup').value = item.age_group || '';
   $('#editAchievementTeam').value = item.team_name || '';
   $('#editAchievementSection').value = item.sport_type || '';
+  $('#editAchievementSemester').value = item.semester ?? '';
+  $('#editAchievementSemesterHours').value = item.semester_hours ?? '';
   $('#editAchievementRole').value = item.participant_role || 'Участник';
   $('#editAchievementEvent').value = item.details || '';
   $('#editAchievementResult').value = item.event_result || '';
@@ -555,7 +622,7 @@ const tourByRole = {
     {view:'attendance',target:'#attendanceSetup',title:'Журнал посещаемости',text:'Выберите дисциплину, подтвердите, затем выберите тип занятия и отметьте студентов. Для зачета доступны «Зачет/Не зачет», для зачета с оценкой — оценочная шкала.'},
     {view:'physical',target:'.physical-setup',title:'Физическая подготовленность',text:'Выберите студента, упражнение, дату и внесите результат. Оценка появится после загрузки нормативной таблицы.'}
   ],
-  "Сотрудник ССК «Армада»":[{view:'achievements',target:'.achievement-tabs',title:'Спортивные достижения',text:'Ведите разряды, ГТО, сборные команды, спортивные секции и мероприятия. Поля меняются в зависимости от раздела.'},{view:'groupCard',target:'#groupRosterBody',title:'Карточка группы',text:'Ведомость показывает состав группы и подтвержденные показатели учета.'}],
+  "Сотрудник ССК «Армада»":[{view:'roleHome',target:'#roleHomeActions',title:'Ввод спортивных данных',text:'Раскройте «Ввод данных» и выберите нужную категорию. Форма откроется сразу.'},{view:'armadaResults',target:'#armadaSummary',title:'Результаты по группам',text:'Нажмите «Подробнее» в строке группы, чтобы увидеть студентов и открыть их карточки.'}],
   "Ответственный исполнитель кафедры ФВ":[{view:'approvals',target:'#approvalList',title:'Проверка заявок',text:'Подтвердите данные студента или верните их на исправление с причиной. Студент увидит решение в личном кабинете; письмо отправится при настроенном SMTP.'},{view:'health',target:'#healthBody',title:'Группа здоровья',text:'Выберите категорию здоровья для студента и сохраните изменение.'},{view:'reports',target:'#consolidatedBody',title:'Сводные данные',text:'Отчет сгруппирован по курсам и содержит только числовые показатели, без ФИО.'}],
   "Студент":[{view:'studentPortal',mode:'0',target:'#studentSubmissionPanel',title:'Группа здоровья и электив',text:'После подтверждения регистрации заполните оба раздела и отправьте их одной заявкой.'},{view:'studentPortal',mode:'1',target:'#mySubmissionList',title:'Результаты и решения',text:'В карточке отображаются подтвержденные данные и причины возврата заявок на исправление.'}]
 };
@@ -582,12 +649,16 @@ document.addEventListener('click', async event => {
   const reviewButton = event.target.closest('[data-review]');
   const healthSave = event.target.closest('[data-save-health]');
   const healthGroup = event.target.closest('[data-health-group]');
+  const armadaGroup = event.target.closest('[data-armada-group]');
   if (healthGroup) openHealthDetails(healthGroup);
+  if (armadaGroup) loadArmadaResults(armadaGroup.dataset.armadaGroup,armadaGroup.dataset.groupName);
   if (goButton) {
     go(goButton.dataset.go, goButton.dataset.mode, goButton.dataset.field);
-    if (goButton.dataset.kind) {
-      $(`[data-achievement-filter="${goButton.dataset.kind}"]`).click();
-      openAchievementForm(goButton.dataset.kind);
+    if (goButton.dataset.go === 'achievements') {
+      const kind = goButton.dataset.kind;
+      $('#achievements').classList.toggle('achievement-entry',Boolean(kind));
+      if (kind) openAchievementForm(kind);
+      else $('#achievementModal').hidden = true;
     }
   }
   if (studentButton) studentCard(studentButton.dataset.student);
@@ -602,7 +673,10 @@ document.addEventListener('click', async event => {
     document.querySelectorAll('[data-student-filter]').forEach(button=>button.classList.toggle('active',button===filter));
     applyStudentFilter();
   }
-  if (closeButton) $(`#${closeButton.dataset.close}`).hidden=true;
+  if (closeButton) {
+    $(`#${closeButton.dataset.close}`).hidden=true;
+    if (closeButton.dataset.close==='achievementModal' && $('#achievements').classList.contains('achievement-entry')) go('roleHome');
+  }
   if (attendanceButton) {
     const student=students.find(item=>item.id===Number(attendanceButton.parentElement.dataset.id));
     if (student) { student.present=attendanceButton.dataset.set==='true'; render(); }
@@ -687,16 +761,29 @@ $('#healthElectiveForm').onsubmit = event => {
     toast('Заявка отправлена ответственному исполнителю.');
   }).catch(error=>toast(error.message));
 };
+function populateAchievementStudents(reset = false) {
+  const select = $('#achievementStudent');
+  const previous = reset ? '' : select.value;
+  select.replaceChildren(new Option(students.length ? 'Выберите студента' : 'В группе нет студентов',''), ...students.map(student=>{
+    const option = new Option(student.name,student.id);
+    option.dataset.birth = student.birth_date || '';
+    return option;
+  }));
+  select.value = [...select.options].some(option=>option.value===previous) ? previous : '';
+  select.dispatchEvent(new Event('change'));
+}
 function openAchievementForm(kind) {
-  ['achievementSport','achievementDistinction','achievementAgeGroup','achievementTeam','achievementSection','achievementEvent','achievementResult','achievementEventStatus','achievementOrder','achievementNote'].forEach(id=>$('#'+id).value='');
+  ['achievementSport','achievementDistinction','achievementAgeGroup','achievementTeam','achievementSection','achievementEvent','achievementResult','achievementEventStatus','achievementOrder','achievementNote','achievementSemester','achievementSemesterHours'].forEach(id=>$('#'+id).value='');
   $('#achievementStatus').value='Действующий';
   $('#achievementRole').value='Участник';
-  $('#achievementStudent').selectedIndex=0;
-  $('#achievementStudent').innerHTML=students.map(student=>`<option value="${student.id}">${escapeHtml(student.name)}</option>`).join('');
   $('#achievementDate').value=todayLocal();
+  populateAchievementStudents(true);
   $('#achievementDocument').value='';
   const category = [...$('#achievementCategory').options].find(option=>categoryKey(option.value)===kind)?.value;
   $('#achievementCategory').value=category || 'Спортивное звание (разряд)';
+  const entry = $('#achievements').classList.contains('achievement-entry');
+  $('#achievementCategory').closest('label').hidden = entry;
+  $('#achievementModal h2').textContent = entry ? $('#achievementCategory').value : 'Спортивное достижение';
   const selected=$('#achievementStudent').selectedOptions[0];$('#achievementAgeGroup').value=gtoStageFromBirth(selected?.dataset.birth,$('#achievementDate').value)||'';
   fillCategoryFields('', $('#achievementCategory').value);
   $('#achievementModal').hidden=false;
@@ -705,7 +792,13 @@ $('#openAchievement').onclick=()=>openAchievementForm($('.achievement-tabs .acti
 $('#achievementCategory').onchange=event=>{fillCategoryFields('',event.target.value);if(categoryKey(event.target.value)==='gto'){const selected=$('#achievementStudent').selectedOptions[0];$('#achievementAgeGroup').value=gtoStageFromBirth(selected?.dataset.birth,$('#achievementDate').value)||'';}};
 $('#editAchievementCategory').onchange=event=>fillCategoryFields('edit',event.target.value);
 $('#saveAchievement').onclick=async()=>{
-  try { await api('/api/achievements','POST',await readAchievementForm('achievement')); $('#achievementModal').hidden=true; await load(); toast('Запись добавлена.'); }
+  try {
+    await api('/api/achievements','POST',await readAchievementForm('achievement'));
+    if ($('#achievements').classList.contains('achievement-entry') && $('#achievements').classList.contains('active-view')) {
+      openAchievementForm(categoryKey($('#achievementCategory').value));
+    } else $('#achievementModal').hidden=true;
+    await load(); toast('Запись добавлена.');
+  }
   catch(error) { toast(error.message); }
 };
 $('#editStudent').onclick=()=>{
@@ -756,6 +849,7 @@ for (const id of ['saveAchievement','saveAchievementEdit','saveStudent','saveStu
   button.onclick = event => runFormAction(button, () => action(event)).catch(error => toast(error.message));
 }
 $('.brand').onclick = event => { event.preventDefault(); go('roleHome'); };
+$('#backToArmadaSummary').onclick = () => loadArmadaResults();
 $('#backToHealthSummary').onclick = () => {
   $('#groupHealthDetails').hidden = true;
   $('#groupHealthSummary').hidden = false;

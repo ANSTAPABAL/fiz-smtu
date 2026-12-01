@@ -14,7 +14,9 @@ class StudentWorkflowTest(unittest.TestCase):
     def test_review_and_semester_history(self):
         with tempfile.TemporaryDirectory() as tmp, patch.multiple(
             server, DB=Path(tmp) / "test.db", DATABASE_URL="", AUTH_ENABLED=True,
-            ROLE_ACCOUNTS={server.ROLES[3]: ("test-reviewer", "test-reviewer-password")},
+            ROLE_ACCOUNTS={server.ROLES[3]: ("test-reviewer", "test-reviewer-password"),
+                           server.ROLES[0]: ("test-teacher", "test-teacher-password"),
+                           server.ROLES[1]: ("test-armada", "test-armada-password")},
         ), patch.object(server, "notify_student", return_value=True) as notify:
             server.init_db()
             con = server.connect()
@@ -131,8 +133,47 @@ class StudentWorkflowTest(unittest.TestCase):
             current, _ = request("/api/student-data", cookie=student)
             self.assertEqual(current["electives"], {"2": "Фитнес"})
             self.assertEqual(current["student"]["prior_rank"], "Первый разряд")
-            self.assertEqual({award["distinction"] for award in current["achievements"] if award["distinction"]}, {"Первый разряд", "Золотой знак"})
-            self.assertTrue(any(award["details"] == profile["achievement_text"] for award in current["achievements"]))
+            self.assertEqual(current["student"]["prior_gto"], "Золотой знак")
+            self.assertEqual(current["student"]["achievement_text"], profile["achievement_text"])
+            self.assertEqual(current["student"]["approved_health"], "основная")
+            self.assertEqual(current["student"]["email"], profile["email"])
+            self.assertEqual(current["achievements"], [])
+            student_id = current["student"]["id"]
+            _, armada = request("/api/login", data={"username": "test-armada",
+                                 "password": "test-armada-password", "role": server.ROLES[1]})
+            _, teacher = request("/api/login", data={"username": "test-teacher",
+                                  "password": "test-teacher-password", "role": server.ROLES[0]})
+            def award(status=201, **fields):
+                request("/api/achievements", status, dict(fields, student_id=student_id), armada)
+            award(category="ВФСК «ГТО»", distinction="Бронзовый знак", age_group="VIII ступень")
+            award(category="Спортивное звание (разряд)", distinction="Второй разряд", sport_type="Плавание")
+            award(400, category="Сборная команда", team_name="Сборная", semester=2, semester_hours=-1)
+            award(category="Сборная команда", team_name="Сборная", semester=2, semester_hours=32.5)
+            award(category="Сборная команда", team_name="Сборная", semester=3, semester_hours=40)
+            award(category="Спортивная секция", sport_type="Плавание", semester=2, semester_hours=16)
+            award(category="Спортивное мероприятие", participant_role="Участник", details="Первенство", event_status="Городское")
+            award(category="Спортивное мероприятие", participant_role="Волонтер", details="Первенство", event_status="Городское")
+            for discipline,present in zip(server.FITNESS_DISCIPLINES,(True,False)):
+                request("/api/attendance", data={"discipline":discipline,"lesson_type":"Зачет",
+                        "lesson_date":"2026-11-25","items":[{"id":student_id,"present":present}]}, cookie=teacher)
+            request("/api/physical-tests", 200, {"student_id":student_id,"record_date":"2026-11-25",
+                    "test_category":"Сила","exercise":"Подтягивания","result":"10"}, teacher)
+            request(f"/api/student-card/{student_id}", 403, cookie=student)
+            request("/api/armada-results", 403, cookie=teacher)
+            shared, _ = request(f"/api/student-card/{student_id}", cookie=armada)
+            current, _ = request("/api/student-data", cookie=student)
+            self.assertEqual(shared["student"], current["student"])
+            self.assertEqual(shared["student"]["theory"], "Зачет")
+            self.assertEqual(shared["student"]["practice"], "Не зачет")
+            self.assertEqual(shared["attendance"], {"total":2,"present":1})
+            self.assertEqual(shared["physical_tests"][0]["exercise"], "Подтягивания")
+            self.assertEqual({award["distinction"] for award in shared["achievements"] if award["distinction"]}, {"Второй разряд", "Бронзовый знак"})
+            armada_summary, _ = request("/api/armada-results", cookie=armada)
+            self.assertEqual(armada_summary["rows"], [{"group_code":"demo","group_name":"Демо-01","total":2,
+                "gto":1,"ranks":1,"athletes":1,"volunteers":1,"teams":1,"sections":1}])
+            armada_details, _ = request("/api/armada-results?group=demo", cookie=armada)
+            self.assertEqual(len(armada_details["students"]), 2)
+            self.assertEqual({item["semester_hours"] for item in armada_details["achievements"] if item["semester"]}, {32.5,40,16})
             summary, _ = request("/api/group-health-summary", cookie=reviewer)
             self.assertEqual(summary["rows"], [{"group_code": "demo", "group_name": "Демо-01",
                                                "total": 2, "health_approved": 1, "elective_approved": 1}])

@@ -126,7 +126,8 @@ SELECT json_build_object(
     'details',a.details,'record_date',a.record_date,'status',a.status,
     'sport_type',a.sport_type,'distinction',a.distinction,'age_group',a.age_group,
     'order_basis',a.order_basis,'participant_role',a.participant_role,
-    'event_result',a.event_result,'event_status',a.event_status,'note',a.note,'document_name',a.document_name,'team_name',a.team_name
+    'event_result',a.event_result,'event_status',a.event_status,'note',a.note,'document_name',a.document_name,'team_name',a.team_name,
+    'source',a.source,'semester',a.semester,'semester_hours',a.semester_hours
   ) ORDER BY a.id DESC) FROM achievements a JOIN students s ON s.id=a.student_id CROSS JOIN params p WHERE s.group_code=p.group_code),'[]'::json),
   'physical_tests', COALESCE((SELECT json_agg(json_build_object(
     'id',t.id,'student_id',t.student_id,'record_date',t.record_date,
@@ -198,6 +199,9 @@ def init_db():
             con.execute("ALTER TABLE physical_tests ADD COLUMN IF NOT EXISTS grade text")
             con.execute("ALTER TABLE physical_tests ADD COLUMN IF NOT EXISTS test_category text")
             con.execute("ALTER TABLE achievements ADD COLUMN IF NOT EXISTS event_status text")
+            con.execute("ALTER TABLE achievements ADD COLUMN IF NOT EXISTS source text")
+            con.execute("ALTER TABLE achievements ADD COLUMN IF NOT EXISTS semester integer")
+            con.execute("ALTER TABLE achievements ADD COLUMN IF NOT EXISTS semester_hours double precision")
             con.execute("ALTER TABLE attendance_log DROP CONSTRAINT IF EXISTS attendance_student_lesson_unique")
             con.execute("CREATE UNIQUE INDEX IF NOT EXISTS attendance_student_lesson_unique ON attendance_log(student_id,lesson_date,discipline,lesson_type)")
             con.execute("CREATE TABLE IF NOT EXISTS student_accounts(email text PRIMARY KEY,password_salt text NOT NULL,password_hash text NOT NULL,student_id bigint REFERENCES students(id),created_at timestamptz NOT NULL DEFAULT now())")
@@ -239,7 +243,7 @@ def init_db():
         "sport_type": "TEXT", "distinction": "TEXT", "age_group": "TEXT",
         "order_basis": "TEXT", "participant_role": "TEXT", "event_result": "TEXT",
         "event_status": "TEXT", "note": "TEXT", "document_name": "TEXT", "document_data": "BLOB",
-        "team_name": "TEXT"
+        "team_name": "TEXT", "source": "TEXT", "semester": "INTEGER", "semester_hours": "REAL"
     }.items():
         if name not in achievement_columns:
             con.execute(f"ALTER TABLE achievements ADD COLUMN {name} {declaration}")
@@ -393,6 +397,64 @@ def student_profile_history(email):
         profiles.append(item)
     return profiles
 
+ARMADA_RECORD = """(a.source='armada' OR (a.source IS NULL
+    AND COALESCE(a.details,'') <> 'До поступления в вуз'
+    AND a.category <> 'Спортивное достижение'))"""
+ARMADA_ACTIVE = ARMADA_RECORD + " AND COALESCE(a.status,'') NOT IN ('На проверке','Не действует','Исключен','Отклонено')"
+
+def armada_membership_values(data, required=False):
+    if data["category"] not in ("Сборная команда","Спортивная секция","Сборная команда (секция)"):
+        return None, None
+    semester, hours = data.get("semester"), data.get("semester_hours")
+    if not required and semester in (None, "") and hours in (None, ""):
+        return None, None
+    try:
+        semester = int(str(semester))
+        hours = float(hours)
+    except (TypeError, ValueError):
+        raise ValueError("Укажите номер семестра и число часов занятий.") from None
+    if not 1 <= semester <= 12 or not 0 <= hours <= 8784:
+        raise ValueError("Семестр должен быть от 1 до 12, часы — неотрицательным числом до 8784.")
+    return semester, hours
+
+def student_card_data(student_id, profiles):
+    result = rows("""SELECT s.id,s.name,s.health,s.theory,s.practice,s.group_code,s.birth_date,s.theory_date,
+                            s.sport_before,s.elective,g.display_code
+                     FROM students s LEFT JOIN academic_groups g ON g.group_code=s.group_code WHERE s.id=?""", (student_id,))
+    if not result:
+        return None
+    student = result[0]
+    approved = [item["payload"] for item in profiles if item["status"] == "Подтверждено"]
+    registration = next((p for p in reversed(approved) if p["kind"] == "profile"), {})
+    if registration:
+        for key in ("name","birth_date","group_code","sport_before","email","prior_rank","prior_gto","achievement_text"):
+            student[key] = registration.get(key)
+        if not student["achievement_text"] and registration.get("category"):
+            student["achievement_text"] = " · ".join(str(registration[key]) for key in
+                ("category","event_name","event_result","distinction","team_name","section") if registration.get(key))
+        if registration.get("group_code"):
+            group = rows("SELECT display_code FROM academic_groups WHERE group_code=?", (registration["group_code"],))
+            student["display_code"] = group[0]["display_code"] if group else registration["group_code"]
+    second = next((p for p in approved if p["kind"] == "health_elective"), {})
+    student["approved_health"] = second.get("health")
+    electives = {}
+    for profile in approved:
+        if profile["kind"] == "health_elective" and profile.get("elective_semester") and profile.get("elective"):
+            electives.setdefault(str(profile["elective_semester"]), profile["elective"])
+    assessments = rows("""SELECT discipline,grade,present,lesson_date,lesson_type FROM attendance_log
+        WHERE student_id=? AND lesson_type IN ('Зачет','Зачет с оценкой') ORDER BY lesson_date DESC,id DESC""", (student_id,))
+    for discipline, key in zip(FITNESS_DISCIPLINES, ("theory","practice")):
+        mark = next((item for item in assessments if item["discipline"]==discipline
+                     and (item["grade"] or item["lesson_type"]=="Зачет")), None)
+        student[key] = (mark["grade"] or ("Зачет" if mark["present"] else "Не зачет")) if mark else None
+        student[key+"_date"] = mark["lesson_date"] if mark else None
+    records = rows(f"""SELECT id,category,details,record_date,status,sport_type,distinction,participant_role,
+        event_result,event_status,team_name,semester,semester_hours FROM achievements a
+        WHERE student_id=? AND {ARMADA_ACTIVE} ORDER BY id DESC""", (student_id,))
+    physical = rows("SELECT record_date,exercise,test_category,result,grade FROM physical_tests WHERE student_id=? ORDER BY record_date DESC,id DESC", (student_id,))
+    attendance = rows("SELECT COUNT(*) AS total,SUM(CASE WHEN present THEN 1 ELSE 0 END) AS present FROM attendance_log WHERE student_id=?", (student_id,))[0]
+    return {"student":student,"electives":electives,"achievements":records,"physical_tests":physical,"attendance":attendance}
+
 def notify_student(email, subject, text):
     host = os.environ.get("SMTP_HOST", "").strip()
     if not host or not os.environ.get("SMTP_FROM", "").strip():
@@ -493,23 +555,42 @@ class App(SimpleHTTPRequestHandler):
             session = self.session_info()
             profiles = student_profile_history(session["username"])
             latest = next((item for item in profiles if item["payload"]["kind"] == "profile"), None)
-            health_elective = next((item for item in profiles if item["payload"]["kind"] == "health_elective"), None)
             if not session["student_id"]:
                 self.send_json({"registered":False,"submission":latest}); return
-            student_id = session["student_id"]
-            student = rows("SELECT s.id,s.name,s.health,s.attendance,s.theory,s.practice,s.group_code,s.isu_id,s.enrollment_number,s.study_form,s.list_position,s.birth_date,s.theory_date,s.faculty,s.course,s.sport_before,s.elective,g.display_code FROM students s LEFT JOIN academic_groups g ON g.group_code=s.group_code WHERE s.id=?",(student_id,))
-            if not student: self.send_json({"error":"Карточка студента не найдена."},404); return
-            achievements = rows("SELECT category,details,record_date,status,sport_type,distinction,age_group,participant_role,event_result,event_status,team_name FROM achievements WHERE student_id=? ORDER BY id DESC",(student_id,))
-            physical = rows("SELECT record_date,exercise,test_category,result,grade FROM physical_tests WHERE student_id=? ORDER BY record_date DESC",(student_id,))
-            attendance=rows("SELECT COUNT(*) AS total,SUM(CASE WHEN present THEN 1 ELSE 0 END) AS present FROM attendance_log WHERE student_id=?",(student_id,))[0]
-            approved = [item["payload"] for item in profiles if item["status"] == "Подтверждено"]
-            metadata = next((profile for profile in approved if profile["kind"] == "profile"), {})
-            electives = {}
-            for profile in approved:
-                if profile.get("elective_semester") and profile.get("elective"):
-                    electives.setdefault(str(profile["elective_semester"]), profile["elective"])
-            student[0].update({key:metadata.get(key) for key in ("prior_rank","prior_gto","elective_semester","personal_data_consent")})
-            self.send_json({"registered":True,"student":student[0],"health_elective":health_elective,"electives":electives,"achievements":achievements,"physical_tests":physical,"attendance":attendance}); return
+            card = student_card_data(session["student_id"], profiles)
+            if not card:
+                self.send_json({"error":"Карточка студента не найдена."},404); return
+            card["registered"] = True
+            card["health_elective"] = next((item for item in profiles if item["payload"]["kind"] == "health_elective"), None)
+            self.send_json(card); return
+        if path.startswith("/api/student-card/"):
+            if self.role_required("Преподаватель кафедры ФВ","Сотрудник ССК «Армада»"): return
+            student_id = int(path.rsplit("/", 1)[1]) if re.fullmatch(r"/api/student-card/[0-9]{1,18}",path) else 0
+            account = rows("SELECT email FROM student_accounts WHERE student_id=?", (student_id,))
+            card = student_card_data(student_id, student_profile_history(account[0]["email"]) if account else [])
+            self.send_json(card if card else {"error":"Карточка студента не найдена."},200 if card else 404); return
+        if path == "/api/armada-results":
+            if self.role_required("Сотрудник ССК «Армада»"): return
+            group = query.get("group", [""])[0]
+            if group:
+                members = rows("""SELECT id,name,health FROM students WHERE group_code=?
+                                  ORDER BY COALESCE(list_position,2147483647),name,id""", (group,))
+                records = rows(f"""SELECT a.id,a.student_id,a.category,a.details,a.distinction,a.sport_type,a.team_name,
+                    a.participant_role,a.semester,a.semester_hours FROM achievements a JOIN students s ON s.id=a.student_id
+                    WHERE s.group_code=? AND {ARMADA_ACTIVE} ORDER BY a.id DESC""", (group,))
+                self.send_json({"students":members,"achievements":records}); return
+            self.send_json({"rows":rows(f"""
+                SELECT s.group_code,COALESCE(g.display_code,s.group_code) AS group_name,COUNT(DISTINCT s.id) AS total,
+                       SUM(CASE WHEN a.category='ВФСК «ГТО»' THEN 1 ELSE 0 END) AS gto,
+                       SUM(CASE WHEN a.category='Спортивное звание (разряд)' THEN 1 ELSE 0 END) AS ranks,
+                       SUM(CASE WHEN a.category='Спортивное мероприятие' AND a.participant_role='Участник' THEN 1 ELSE 0 END) AS athletes,
+                       SUM(CASE WHEN a.category='Спортивное мероприятие' AND a.participant_role IN ('Волонтер','Волонтёр') THEN 1 ELSE 0 END) AS volunteers,
+                       COUNT(DISTINCT CASE WHEN a.category IN ('Сборная команда','Сборная команда (секция)') THEN s.id END) AS teams,
+                       COUNT(DISTINCT CASE WHEN a.category='Спортивная секция' THEN s.id END) AS sections
+                FROM students s LEFT JOIN academic_groups g ON g.group_code=s.group_code
+                LEFT JOIN achievements a ON a.student_id=s.id AND {ARMADA_ACTIVE}
+                GROUP BY s.group_code,g.display_code ORDER BY group_name,s.group_code
+            """)}); return
         if path == "/api/my-submissions":
             if self.role_required("Студент"): return
             session=self.session_info()
@@ -701,7 +782,7 @@ class App(SimpleHTTPRequestHandler):
                 payload["today"]=date.today().isoformat()
                 self.send_json(payload); return
             students=rows("SELECT students.id,students.name,students.health,students.attendance,students.theory,students.practice,students.group_code,students.isu_id,students.enrollment_number,students.study_form,students.list_position,students.birth_date,students.theory_date,students.sport_before,students.elective,CASE WHEN COUNT(a.id)>0 THEN ROUND(100.0*SUM(CASE WHEN a.present THEN 1 ELSE 0 END)/COUNT(a.id)) ELSE students.attendance END AS computed_attendance,COUNT(a.id) AS attendance_records_count,COALESCE(SUM(CASE WHEN a.present THEN 1 ELSE 0 END),0) AS attendance_present_count FROM students LEFT JOIN attendance_log a ON a.student_id=students.id WHERE group_code=? GROUP BY students.id ORDER BY COALESCE(list_position,2147483647),name", (group_code,))
-            achievements=rows("SELECT a.id,a.student_id,s.name,a.category,a.details,a.record_date,a.status,a.sport_type,a.distinction,a.age_group,a.order_basis,a.participant_role,a.event_result,a.event_status,a.note,a.document_name,a.team_name FROM achievements a JOIN students s ON s.id=a.student_id WHERE s.group_code=? ORDER BY a.id DESC", (group_code,))
+            achievements=rows("SELECT a.id,a.student_id,s.name,a.category,a.details,a.record_date,a.status,a.sport_type,a.distinction,a.age_group,a.order_basis,a.participant_role,a.event_result,a.event_status,a.note,a.document_name,a.team_name,a.source,a.semester,a.semester_hours FROM achievements a JOIN students s ON s.id=a.student_id WHERE s.group_code=? ORDER BY a.id DESC", (group_code,))
             physical_tests=rows("SELECT p.*,s.name FROM physical_tests p JOIN students s ON s.id=p.student_id WHERE s.group_code=? ORDER BY p.record_date DESC,p.id DESC", (group_code,))
             attendance_records=rows("SELECT student_id,present,topic,discipline,lesson_type,grade FROM attendance_log WHERE lesson_date=? AND discipline=? AND lesson_type=? AND student_id IN (SELECT id FROM students WHERE group_code=?)", (query.get("date", [date.today().isoformat()])[0],query.get("discipline",[""])[0],query.get("lesson_type",[""])[0],group_code)) if query.get("discipline") and query.get("lesson_type") else []
             attendance_trend=rows("SELECT lesson_date,COUNT(*) AS total,SUM(CASE WHEN present THEN 1 ELSE 0 END) AS present FROM attendance_log WHERE student_id IN (SELECT id FROM students WHERE group_code=?) GROUP BY lesson_date ORDER BY lesson_date DESC LIMIT 7", (group_code,))
@@ -752,7 +833,9 @@ class App(SimpleHTTPRequestHandler):
                 required={"Спортивное звание (разряд)":("sport_type","distinction"),"ВФСК «ГТО»":("age_group","distinction"),"Сборная команда":("team_name",),"Спортивная секция":("sport_type",),"Спортивное мероприятие":("details","participant_role","event_status"),"Сборная команда (секция)":("team_name",)}[data["category"]]
                 if any(not str(data.get(field,"")).strip() for field in required): raise ValueError("Заполните обязательные поля выбранного раздела.")
                 document=decode_pdf(data.get("document_base64"))
-                con.execute("UPDATE achievements SET student_id=?,category=?,details=?,record_date=?,status=?,sport_type=?,distinction=?,age_group=?,order_basis=?,participant_role=?,event_result=?,event_status=?,note=?,document_name=CASE WHEN ? THEN NULL WHEN ? IS NOT NULL THEN ? ELSE document_name END,document_data=CASE WHEN ? THEN NULL WHEN ? IS NOT NULL THEN ? ELSE document_data END,team_name=? WHERE id=?",(int(data["student_id"]),data["category"],data.get("details","").strip(),data["record_date"],data["status"],data.get("sport_type"),data.get("distinction"),data.get("age_group"),data.get("order_basis"),data.get("participant_role"),data.get("event_result"),data.get("event_status"),data.get("note"),bool(data.get("remove_document")),document,data.get("document_name"),bool(data.get("remove_document")),document,document,data.get("team_name"),achievement_id))
+                semester,hours = armada_membership_values(data)
+                updated = con.execute(f"UPDATE achievements AS a SET student_id=?,category=?,details=?,record_date=?,status=?,sport_type=?,distinction=?,age_group=?,order_basis=?,participant_role=?,event_result=?,event_status=?,note=?,document_name=CASE WHEN ? THEN NULL WHEN ? THEN ? ELSE document_name END,document_data=CASE WHEN ? THEN NULL WHEN ? THEN ? ELSE document_data END,team_name=?,semester=?,semester_hours=? WHERE id=? AND {ARMADA_RECORD}",(int(data["student_id"]),data["category"],data.get("details","").strip(),data["record_date"],data["status"],data.get("sport_type"),data.get("distinction"),data.get("age_group"),data.get("order_basis"),data.get("participant_role"),data.get("event_result"),data.get("event_status"),data.get("note"),bool(data.get("remove_document")),document is not None,data.get("document_name"),bool(data.get("remove_document")),document is not None,document,data.get("team_name"),semester,hours,achievement_id))
+                if updated.rowcount != 1: raise ValueError("Запись ССК «Армада» не найдена.")
                 con.commit(); self.send_json({"ok":True}); return
             self.send_json({"error":"Неизвестный запрос"},404)
         except (KeyError, ValueError, *DB_ERRORS, json.JSONDecodeError, base64.binascii.Error) as e: con.rollback(); self.send_json({"error":str(e)},400)
@@ -916,15 +999,15 @@ class App(SimpleHTTPRequestHandler):
                             if field not in payload:
                                 continue
                             label = "До поступления в вуз"
-                            con.execute("DELETE FROM achievements WHERE student_id=? AND category=? AND details=?", (student_id,category,label))
+                            con.execute("DELETE FROM achievements WHERE student_id=? AND category=? AND details=? AND (source IS NULL OR source='student')", (student_id,category,label))
                             distinction = payload[field]
                             if distinction and distinction != "б/р":
                                 prefix = "prior_" if field == "prior_rank" else "gto_"
                                 proof = decode_pdf(payload.get(prefix+"document_base64"))
-                                con.execute("INSERT INTO achievements(student_id,category,details,record_date,status,distinction,sport_type,document_name,document_data) VALUES(?,?,?,?,?,?,?,?,?)",
+                                con.execute("INSERT INTO achievements(student_id,category,details,record_date,status,distinction,sport_type,document_name,document_data,source) VALUES(?,?,?,?,?,?,?,?,?,'student')",
                                             (student_id,category,label,date.today().isoformat(),"Подтверждено",distinction,payload.get("sport_before") if field == "prior_rank" else None,payload.get(prefix+"document_name") if proof else None,proof))
                         if payload.get("achievement_text"):
-                            con.execute("INSERT INTO achievements(student_id,category,details,record_date,status,document_name,document_data) VALUES(?,?,?,?,?,?,?)",
+                            con.execute("INSERT INTO achievements(student_id,category,details,record_date,status,document_name,document_data,source) VALUES(?,?,?,?,?,?,?,'student')",
                                         (student_id,"Спортивное достижение",payload["achievement_text"],date.today().isoformat(),"Подтверждено",payload.get("document_name"),decode_pdf(payload.get("document_base64"))))
                         if payload.get("category"):
                             category=payload["category"]
@@ -932,7 +1015,7 @@ class App(SimpleHTTPRequestHandler):
                             required={"Спортивное звание (разряд)":("sport_type","distinction"),"ВФСК «ГТО»":("age_group","distinction"),"Сборная команда":("team_name",),"Спортивная секция":("section",),"Спортивное мероприятие":("event_name","participant_role","event_status")}[category]
                             if any(not str(payload.get(field,"")).strip() for field in required): raise ValueError("Заполните обязательные поля достижения в заявке.")
                             document=decode_pdf(payload.get("document_base64"))
-                            con.execute("INSERT INTO achievements(student_id,category,details,record_date,status,sport_type,distinction,age_group,order_basis,participant_role,event_result,event_status,team_name,document_name,document_data) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",(student_id,category,payload.get("event_name", ""),payload.get("record_date") or date.today().isoformat(),"Подтверждено",payload.get("sport_type") or payload.get("section"),payload.get("distinction"),payload.get("age_group"),payload.get("order_basis"),payload.get("participant_role"),payload.get("event_result"),payload.get("event_status"),payload.get("team_name"),payload.get("document_name"),document))
+                            con.execute("INSERT INTO achievements(student_id,category,details,record_date,status,sport_type,distinction,age_group,order_basis,participant_role,event_result,event_status,team_name,document_name,document_data,source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'student')",(student_id,category,payload.get("event_name", ""),payload.get("record_date") or date.today().isoformat(),"Подтверждено",payload.get("sport_type") or payload.get("section"),payload.get("distinction"),payload.get("age_group"),payload.get("order_basis"),payload.get("participant_role"),payload.get("event_result"),payload.get("event_status"),payload.get("team_name"),payload.get("document_name"),document))
                     elif payload.get("kind")=="health_elective":
                         account=con.execute("SELECT student_id FROM student_accounts WHERE email=?", (email,)).fetchone()
                         if not account or not account["student_id"]: raise ValueError("Сначала подтвердите регистрацию.")
@@ -943,7 +1026,7 @@ class App(SimpleHTTPRequestHandler):
                         if not account or not account["student_id"]: raise ValueError("Сначала подтвердите профиль студента.")
                         student_id=account["student_id"]; category=payload["category"]
                         fields={"student_id":student_id,"category":category,"details":payload.get("event_name", ""),"record_date":payload.get("record_date") or date.today().isoformat(),"status":"Подтверждено","sport_type":payload.get("sport_type") or payload.get("section"),"distinction":payload.get("distinction"),"age_group":payload.get("age_group"),"order_basis":payload.get("order_basis"),"participant_role":payload.get("participant_role"),"event_result":payload.get("event_result"),"event_status":payload.get("event_status"),"note":payload.get("note"),"document_name":payload.get("document_name"),"document_data":decode_pdf(payload.get("document_base64")),"team_name":payload.get("team_name")}
-                        con.execute("INSERT INTO achievements(student_id,category,details,record_date,status,sport_type,distinction,age_group,order_basis,participant_role,event_result,event_status,note,document_name,document_data,team_name) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",tuple(fields.values()))
+                        con.execute("INSERT INTO achievements(student_id,category,details,record_date,status,sport_type,distinction,age_group,order_basis,participant_role,event_result,event_status,note,document_name,document_data,team_name,source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'student')",tuple(fields.values()))
                     else: raise ValueError("Неизвестный тип заявки.")
                 con.commit()
                 notice="Данные подтверждены." if status=="Подтверждено" else f"Заявка отклонена. Причина: {note}"
@@ -970,7 +1053,8 @@ class App(SimpleHTTPRequestHandler):
                 required={"Спортивное звание (разряд)":("sport_type","distinction"),"ВФСК «ГТО»":("age_group","distinction"),"Сборная команда":("team_name",),"Спортивная секция":("sport_type",),"Спортивное мероприятие":("details","participant_role","event_status")}[data["category"]]
                 if any(not str(data.get(field,"")).strip() for field in required): raise ValueError("Заполните обязательные поля выбранного раздела.")
                 document=decode_pdf(data.get("document_base64"))
-                con.execute("INSERT INTO achievements(student_id,category,details,record_date,status,sport_type,distinction,age_group,order_basis,participant_role,event_result,event_status,note,document_name,document_data,team_name) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",(int(data["student_id"]),data["category"],data.get("details","").strip(),data.get("record_date") or date.today().strftime("%d.%m.%Y"),data.get("status","Подтверждено"),data.get("sport_type"),data.get("distinction"),data.get("age_group"),data.get("order_basis"),data.get("participant_role"),data.get("event_result"),data.get("event_status"),data.get("note"),data.get("document_name"),document,data.get("team_name"))); con.commit(); self.send_json({"ok":True},201); return
+                semester,hours = armada_membership_values(data, required=True)
+                con.execute("INSERT INTO achievements(student_id,category,details,record_date,status,sport_type,distinction,age_group,order_basis,participant_role,event_result,event_status,note,document_name,document_data,team_name,semester,semester_hours,source) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'armada')",(int(data["student_id"]),data["category"],data.get("details","").strip(),data.get("record_date") or date.today().strftime("%d.%m.%Y"),data.get("status","Подтверждено"),data.get("sport_type"),data.get("distinction"),data.get("age_group"),data.get("order_basis"),data.get("participant_role"),data.get("event_result"),data.get("event_status"),data.get("note"),data.get("document_name"),document,data.get("team_name"),semester,hours)); con.commit(); self.send_json({"ok":True},201); return
             if path=="/api/students":
                 if self.role_required("Ответственный исполнитель кафедры ФВ"): return
                 group_code=data.get("group_code",DEFAULT_GROUP)

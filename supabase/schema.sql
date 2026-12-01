@@ -61,7 +61,10 @@ CREATE TABLE public.achievements (
   note text,
   document_name text,
   document_data bytea,
-  team_name text
+  team_name text,
+  source text,
+  semester integer,
+  semester_hours double precision
 );
 
 CREATE TABLE public.physical_tests (
