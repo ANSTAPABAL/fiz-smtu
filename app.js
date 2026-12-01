@@ -9,6 +9,10 @@ let activeDiscipline = '';
 let activeLessonType = '';
 let studentFilter = 'all';
 let selectedRole = 'Преподаватель кафедры ФВ';
+const teacherRoleTitle = 'Преподаватель кафедры ФВ (тренер ССК «Армада»)';
+const armadaGroupReportTitle = 'Сводная таблица ССК «Армада» по учебным группам';
+const armadaSportReportTitle = 'Сводные данные ССК «Армада» по спортивным направлениям';
+const sportsAttendance = ['Сборная команда','Спортивная секция'];
 let appSession = null;
 let studentData = null;
 const GTO_STAGE_LABELS=['I ступень (6–7 лет)','II ступень (8–9 лет)','III ступень (10–11 лет)','IV ступень (12–13 лет)','V ступень (14–15 лет)','VI ступень (16–17 лет)','VII ступень (18–19 лет)','VIII ступень (20–24 года)','IX ступень (25–29 лет)','X ступень (30–34 года)','XI ступень (35–39 лет)','XII ступень (40–44 года)','XIII ступень (45–49 лет)','XIV ступень (50–54 года)','XV ступень (55–59 лет)','XVI ступень (60–64 года)','XVII ступень (65–69 лет)','XVIII ступень (70 лет и старше)'];
@@ -99,7 +103,7 @@ const workspaceSections = {
       ['achievements','Спортивный разряд (звание)','rank'], ['achievements','ВФСК «ГТО»','gto'],
       ['achievements','Сборная команда','team'], ['achievements','Спортивная секция','section'],
       ['achievements','Спортивное мероприятие','event']
-    ],[['armadaResults','Сводная таблица ССК «Армада»'],['achievements','Спортивные записи группы']]],
+    ],[['armadaResults',armadaGroupReportTitle],['achievements',armadaSportReportTitle]]],
     "Студент":[[['studentPortal','Группа здоровья и элективная дисциплина']], [['studentPortal','Карточка студента']]],
     "Ответственный исполнитель кафедры ФВ":[[
       ['approvals','Проверка и утверждение регистрации студента','','profile'],
@@ -111,11 +115,12 @@ let groupLoadRequest = 0;
 function showRole() {
   const [input, results] = workspaceSections[selectedRole];
   const openMode = [...$('#roleHomeActions').querySelectorAll('details')].findIndex(section=>section.open);
-  $('#roleButton').textContent = selectedRole;
+  const title = selectedRole === 'Преподаватель кафедры ФВ' ? teacherRoleTitle : selectedRole;
+  $('#roleButton').textContent = title;
   $('#roleMenu').hidden = true;
   $('#roleButton').setAttribute('aria-expanded', 'false');
   $('#rolePicker').hidden = appSession.auth_enabled;
-  $('#roleHomeTitle').textContent = selectedRole;
+  $('#roleHomeTitle').textContent = title;
   $('#roleHomeActions').innerHTML = [
     ['ВВОД ДАННЫХ',input], ['РЕЗУЛЬТАТЫ',results]
   ].map(([title, actions], index)=>`<details name="role-workflow" class="panel role-mode"${index===openMode?' open':''}><summary>${title}</summary>
@@ -372,7 +377,7 @@ function resetAttendanceFlow() {
   $('#attendanceSetup').hidden = false;
   $('#attendanceJournal').hidden = true;
   $('#saveAttendance').hidden = true;
-  $('#attendanceSubtitle').innerHTML = `Группа <span data-group-label>${escapeHtml(window.groupDisplayName?.(activeGroup) || activeGroup)}</span> · выберите дисциплину`;
+  $('#attendanceSubtitle').innerHTML = `Группа <span data-group-label>${escapeHtml(window.groupDisplayName?.(activeGroup) || activeGroup)}</span> · выберите учебную дисциплину или спортивную деятельность`;
 }
 function go(view, mode, field) {
   if (!appSession || (view !== 'roleHome' && !workspaceSections[selectedRole].flat().some(([section])=>section===view))) return;
@@ -411,7 +416,7 @@ async function loadArmadaResults(group = '', name = '') {
   $('#armadaSummary').hidden = details;
   $('#armadaGroupDetails').hidden = !details;
   $('#backToArmadaSummary').hidden = !details;
-  $('#armadaResultsTitle').textContent = details ? `Студенты группы ${name}` : 'Сводная таблица ССК «Армада»';
+  $('#armadaResultsTitle').textContent = details ? `Студенты группы ${name}` : armadaGroupReportTitle;
   const tbody = $(details ? '#armadaGroupDetails tbody' : '#armadaSummary tbody');
   const columns = details ? 7 : 9;
   const message = value => `<tr><td class="empty-state" colspan="${columns}">${escapeHtml(value)}</td></tr>`;
@@ -619,7 +624,7 @@ const tourByRole = {
   "Преподаватель кафедры ФВ":[
     {view:'dashboard',target:'.metric-grid',title:'Рабочее место преподавателя',text:'На главном экране видны выбранная группа, посещаемость и данные, требующие внимания.'},
     {view:'students',target:'#studentsBody',title:'Карточки студентов',text:'Откройте список группы и карточку студента. Данные списка доступны для просмотра.'},
-    {view:'attendance',target:'#attendanceSetup',title:'Журнал посещаемости',text:'Выберите дисциплину, подтвердите, затем выберите тип занятия и отметьте студентов. Для зачета доступны «Зачет/Не зачет», для зачета с оценкой — оценочная шкала.'},
+    {view:'attendance',target:'#attendanceSetup',title:'Журнал посещаемости',text:'Выберите учебную дисциплину или спортивную деятельность, затем занятие и отметьте студентов. Для сборной и секции выберите «Тренировка».'},
     {view:'physical',target:'.physical-setup',title:'Физическая подготовленность',text:'Выберите студента, упражнение, дату и внесите результат. Оценка появится после загрузки нормативной таблицы.'}
   ],
   "Сотрудник ССК «Армада»":[{view:'roleHome',target:'#roleHomeActions',title:'Ввод спортивных данных',text:'Раскройте «Ввод данных» и выберите нужную категорию. Форма откроется сразу.'},{view:'armadaResults',target:'#armadaSummary',title:'Результаты по группам',text:'Нажмите «Подробнее» в строке группы, чтобы увидеть студентов и открыть их карточки.'}],
@@ -697,9 +702,9 @@ $('#roleButton').onclick=()=>{const menu=$('#roleMenu');menu.hidden=!menu.hidden
 $('#disciplineSelect').addEventListener('change',()=>$('#confirmDiscipline').disabled=!$('#disciplineSelect').value);
 $('#confirmDiscipline').onclick=async()=>{
   const discipline=$('#disciplineSelect').value;
-  if(!discipline)return toast('Сначала выберите дисциплину.');
+  if(!discipline)return toast('Выберите учебную дисциплину или спортивную деятельность.');
   activeDiscipline=discipline;
-  const types=discipline==='Элективная физическая культура и спорт'?['Общая физическая подготовка','Плавание','Единоборства','Фитнес (акробатика и т.п.)','Зачет']:['Лекция 1','Лекция 2','Лекция 3','Лекция 4','Лекция 5','Практическое занятие','Зачет','Зачет с оценкой'];
+  const types=sportsAttendance.includes(discipline)?['Тренировка']:discipline==='Элективная физическая культура и спорт'?['Общая физическая подготовка','Плавание','Единоборства','Фитнес (акробатика и т.п.)','Зачет']:['Лекция 1','Лекция 2','Лекция 3','Лекция 4','Лекция 5','Практическое занятие','Зачет','Зачет с оценкой'];
   $('#lessonActivityLabel').textContent=discipline==='Элективная физическая культура и спорт'?'Практическое занятие':'Занятие';
   $('#lessonTopic').innerHTML='<option value="">Выберите '+(discipline==='Элективная физическая культура и спорт'?'тему':'занятие')+'</option>'+types.map(value=>`<option>${escapeHtml(value)}</option>`).join('');
   $('#activeDisciplineLabel').textContent=discipline;
@@ -718,7 +723,7 @@ $('#changeDiscipline').onclick=resetAttendanceFlow;
 $('#lessonTopic').addEventListener('change',async()=>{activeLessonType=$('#lessonTopic').value;$('#saveAttendance').disabled=!activeLessonType;const graded=activeLessonType==='Зачет с оценкой';$('#attendanceGradeHeading').hidden=!graded;$('#attendanceStatusHeading').hidden=graded;if(graded)students.forEach(student=>student.present=true);await load().catch(error=>toast(error.message));});
 $('#lessonDate').addEventListener('change',()=>load().catch(()=>toast('Не удалось загрузить журнал за выбранную дату.')));
 $('#saveAttendance').onclick=async()=>{
-  if(!activeDiscipline)return toast('Сначала выберите дисциплину.');
+  if(!activeDiscipline)return toast('Выберите учебную дисциплину или спортивную деятельность.');
   if(!activeLessonType)return toast('Сначала выберите занятие.');
   if(activeLessonType==='Зачет с оценкой'&&students.some(student=>!student.grade))return toast('Выберите оценку для каждого студента.');
   try { await api('/api/attendance','POST',{lesson_date:$('#lessonDate').value,discipline:activeDiscipline,lesson_type:activeLessonType,items:students.map(student=>({id:student.id,present:!!student.present,grade:student.grade||''}))}); await load(); toast('Отметки и результаты сохранены.'); }

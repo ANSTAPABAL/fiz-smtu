@@ -6,6 +6,7 @@ import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import urlencode
 
 import server
 
@@ -156,6 +157,17 @@ class StudentWorkflowTest(unittest.TestCase):
             for discipline,present in zip(server.FITNESS_DISCIPLINES,(True,False)):
                 request("/api/attendance", data={"discipline":discipline,"lesson_type":"Зачет",
                         "lesson_date":"2026-11-25","items":[{"id":student_id,"present":present}]}, cookie=teacher)
+            for discipline,present in zip(server.SPORT_DISCIPLINES,(True,False)):
+                training = {"discipline":discipline,"lesson_type":"Тренировка","lesson_date":"2026-11-25",
+                            "items":[{"id":student_id,"present":present}]}
+                request("/api/attendance", 400, dict(training,lesson_type="Зачет"), teacher)
+                request("/api/attendance", data=training, cookie=teacher)
+            for discipline,present in zip(server.SPORT_DISCIPLINES,(True,False)):
+                journal, _ = request("/api/bootstrap?" + urlencode({"group":"demo","date":"2026-11-25",
+                    "discipline":discipline,"lesson_type":"Тренировка"}), cookie=teacher)
+                self.assertEqual(len(journal["attendance_records"]), 1)
+                self.assertEqual(bool(journal["attendance_records"][0]["present"]), present)
+                self.assertEqual(journal["summary"]["attendance"]["lessons"], 2)
             request("/api/physical-tests", 200, {"student_id":student_id,"record_date":"2026-11-25",
                     "test_category":"Сила","exercise":"Подтягивания","result":"10"}, teacher)
             request(f"/api/student-card/{student_id}", 403, cookie=student)

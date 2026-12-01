@@ -47,6 +47,8 @@ ROLE_ACCOUNTS = {
 }
 ROLES = ("Преподаватель кафедры ФВ", "Сотрудник ССК «Армада»", "Студент", "Ответственный исполнитель кафедры ФВ")
 FITNESS_DISCIPLINES = ("Физическая культура и спорт", "Элективная физическая культура и спорт")
+SPORT_DISCIPLINES = ("Сборная команда", "Спортивная секция")
+SPORT_LESSON_TYPES = ("Тренировка",)
 FITNESS_ACTIVITIES = ("Общая физическая подготовка", "Плавание", "Единоборства", "Фитнес (акробатика и т.п.)", "Зачет")
 LESSON_TYPES = ("Лекция 1", "Лекция 2", "Лекция 3", "Лекция 4", "Лекция 5", "Практическое занятие", "Зачет", "Зачет с оценкой")
 ACHIEVEMENT_CATEGORIES = ["Спортивное звание (разряд)", "ВФСК «ГТО»", "Сборная команда", "Спортивная секция", "Спортивное мероприятие"]
@@ -86,7 +88,9 @@ class PostgresConnection:
 
 DEFAULT_GROUP = "0905"
 
-POSTGRES_BOOTSTRAP_QUERY = """
+ACADEMIC_ATTENDANCE = "a.discipline NOT IN ('Сборная команда','Спортивная секция')"
+
+POSTGRES_BOOTSTRAP_QUERY = f"""
 WITH params AS (SELECT ?::text AS group_code, ?::date AS lesson_date, ?::text AS discipline, ?::text AS lesson_type),
 selected_students AS (
   SELECT s.id,s.name,s.health,s.attendance,s.theory,s.practice,s.group_code,s.isu_id,
@@ -97,7 +101,7 @@ selected_students AS (
     COUNT(a.id) AS attendance_records_count,
     COALESCE(SUM(CASE WHEN a.present THEN 1 ELSE 0 END),0) AS attendance_present_count
   FROM students s CROSS JOIN params p
-  LEFT JOIN attendance_log a ON a.student_id=s.id
+  LEFT JOIN attendance_log a ON a.student_id=s.id AND {ACADEMIC_ATTENDANCE}
   WHERE s.group_code=p.group_code
   GROUP BY s.id
 ),
@@ -140,7 +144,7 @@ SELECT json_build_object(
     'lesson_date',t.lesson_date,'total',t.total,'present',t.present
   ) ORDER BY t.lesson_date DESC) FROM (
     SELECT a.lesson_date,COUNT(*) AS total,SUM(CASE WHEN a.present THEN 1 ELSE 0 END) AS present
-    FROM attendance_log a WHERE a.student_id IN (SELECT s.id FROM students s CROSS JOIN params p WHERE s.group_code=p.group_code)
+    FROM attendance_log a WHERE {ACADEMIC_ATTENDANCE} AND a.student_id IN (SELECT s.id FROM students s CROSS JOIN params p WHERE s.group_code=p.group_code)
     GROUP BY a.lesson_date ORDER BY a.lesson_date DESC LIMIT 7
   ) t),'[]'::json),
   'summary', json_build_object(
@@ -148,7 +152,7 @@ SELECT json_build_object(
     'theory', COALESCE((SELECT json_agg(json_build_object('label',label,'count',count) ORDER BY label) FROM theory_summary),'[]'::json),
     'practice', COALESCE((SELECT json_agg(json_build_object('label',label,'count',count) ORDER BY label) FROM practice_summary),'[]'::json),
     'achievements', COALESCE((SELECT json_agg(json_build_object('label',label,'count',count) ORDER BY label) FROM achievement_summary),'[]'::json),
-    'attendance', (SELECT json_build_object('lessons',COUNT(*),'present',COALESCE(SUM(CASE WHEN a.present THEN 1 ELSE 0 END),0)) FROM attendance_log a WHERE a.student_id IN (SELECT s.id FROM students s CROSS JOIN params p WHERE s.group_code=p.group_code))
+    'attendance', (SELECT json_build_object('lessons',COUNT(*),'present',COALESCE(SUM(CASE WHEN a.present THEN 1 ELSE 0 END),0)) FROM attendance_log a WHERE {ACADEMIC_ATTENDANCE} AND a.student_id IN (SELECT s.id FROM students s CROSS JOIN params p WHERE s.group_code=p.group_code))
   )
 ) AS data
 """
@@ -452,7 +456,7 @@ def student_card_data(student_id, profiles):
         event_result,event_status,team_name,semester,semester_hours FROM achievements a
         WHERE student_id=? AND {ARMADA_ACTIVE} ORDER BY id DESC""", (student_id,))
     physical = rows("SELECT record_date,exercise,test_category,result,grade FROM physical_tests WHERE student_id=? ORDER BY record_date DESC,id DESC", (student_id,))
-    attendance = rows("SELECT COUNT(*) AS total,SUM(CASE WHEN present THEN 1 ELSE 0 END) AS present FROM attendance_log WHERE student_id=?", (student_id,))[0]
+    attendance = rows(f"SELECT COUNT(*) AS total,SUM(CASE WHEN present THEN 1 ELSE 0 END) AS present FROM attendance_log a WHERE student_id=? AND {ACADEMIC_ATTENDANCE}", (student_id,))[0]
     return {"student":student,"electives":electives,"achievements":records,"physical_tests":physical,"attendance":attendance}
 
 def notify_student(email, subject, text):
@@ -668,7 +672,7 @@ class App(SimpleHTTPRequestHandler):
                 FROM roster GROUP BY group_code,group_name ORDER BY group_name,group_code
             """)}); return
         if path == "/api/attendance-options":
-            self.send_json({"disciplines":FITNESS_DISCIPLINES,"lesson_types":LESSON_TYPES,"elective_activities":FITNESS_ACTIVITIES}); return
+            self.send_json({"disciplines":FITNESS_DISCIPLINES+SPORT_DISCIPLINES,"lesson_types":LESSON_TYPES,"elective_activities":FITNESS_ACTIVITIES,"sport_activities":SPORT_LESSON_TYPES}); return
         if path == "/api/consolidated":
             if self.role_required("Преподаватель кафедры ФВ","Сотрудник ССК «Армада»","Ответственный исполнитель кафедры ФВ"): return
             course_rows=rows("SELECT s.id,COALESCE(g.faculty,s.faculty) AS faculty,COALESCE(g.course,s.course) AS course,s.health,s.theory,s.practice FROM students s LEFT JOIN academic_groups g ON g.group_code=s.group_code")
@@ -711,7 +715,7 @@ class App(SimpleHTTPRequestHandler):
         if not rows("SELECT group_code FROM academic_groups WHERE group_code=?",(group_code,)):
             group_code = DEFAULT_GROUP if rows("SELECT group_code FROM academic_groups WHERE group_code=?",(DEFAULT_GROUP,)) else ((rows("SELECT group_code FROM academic_groups ORDER BY group_code LIMIT 1") or [{"group_code":DEFAULT_GROUP}])[0]["group_code"])
         if path=="/api/export.xlsx":
-            students=rows("SELECT s.*,CASE WHEN COUNT(a.id)>0 THEN ROUND(100.0*SUM(CASE WHEN a.present THEN 1 ELSE 0 END)/COUNT(a.id)) ELSE s.attendance END AS attendance_pct FROM students s LEFT JOIN attendance_log a ON a.student_id=s.id WHERE s.group_code=? GROUP BY s.id ORDER BY COALESCE(s.list_position,2147483647),s.name", (group_code,))
+            students=rows(f"SELECT s.*,CASE WHEN COUNT(a.id)>0 THEN ROUND(100.0*SUM(CASE WHEN a.present THEN 1 ELSE 0 END)/COUNT(a.id)) ELSE s.attendance END AS attendance_pct FROM students s LEFT JOIN attendance_log a ON a.student_id=s.id AND {ACADEMIC_ATTENDANCE} WHERE s.group_code=? GROUP BY s.id ORDER BY COALESCE(s.list_position,2147483647),s.name", (group_code,))
             achievements=rows("SELECT a.*,s.name,s.isu_id FROM achievements a JOIN students s ON s.id=a.student_id WHERE s.group_code=? ORDER BY s.list_position,a.id", (group_code,))
             tests=rows("SELECT p.*,s.name,s.isu_id,s.list_position FROM physical_tests p JOIN students s ON s.id=p.student_id WHERE s.group_code=? ORDER BY s.list_position,p.record_date,p.id", (group_code,))
             group_meta=rows("SELECT sports_organizer FROM academic_groups WHERE group_code=?",(group_code,))
@@ -740,8 +744,8 @@ class App(SimpleHTTPRequestHandler):
                 if data: sheet.auto_filter.ref=f"A4:{get_column_letter(len(headers))}{len(data)+4}"
                 sheet.freeze_panes="A5"
                 for col,width in enumerate(widths,1): sheet.column_dimensions[get_column_letter(col)].width=width
-            total=len(students); present_logs=sum(int(row["present"] or 0) for row in rows("SELECT present FROM attendance_log WHERE student_id IN (SELECT id FROM students WHERE group_code=?)",(group_code,)))
-            lesson_logs=int(rows("SELECT COUNT(*) AS n FROM attendance_log WHERE student_id IN (SELECT id FROM students WHERE group_code=?)",(group_code,))[0]["n"])
+            total=len(students); present_logs=sum(int(row["present"] or 0) for row in rows(f"SELECT present FROM attendance_log a WHERE {ACADEMIC_ATTENDANCE} AND student_id IN (SELECT id FROM students WHERE group_code=?)",(group_code,)))
+            lesson_logs=int(rows(f"SELECT COUNT(*) AS n FROM attendance_log a WHERE {ACADEMIC_ATTENDANCE} AND student_id IN (SELECT id FROM students WHERE group_code=?)",(group_code,))[0]["n"])
             ranks=sum(1 for a in achievements if "разряд" in a["category"].lower() or "звание" in a["category"].lower())
             gto=sum(1 for a in achievements if "гто" in a["category"].lower())
             teams=sum(1 for a in achievements if ("сборная" in a["category"].lower() or "секция" in a["category"].lower()) and a["status"]!="Исключен")
@@ -781,17 +785,17 @@ class App(SimpleHTTPRequestHandler):
                 payload["group"]=group_code
                 payload["today"]=date.today().isoformat()
                 self.send_json(payload); return
-            students=rows("SELECT students.id,students.name,students.health,students.attendance,students.theory,students.practice,students.group_code,students.isu_id,students.enrollment_number,students.study_form,students.list_position,students.birth_date,students.theory_date,students.sport_before,students.elective,CASE WHEN COUNT(a.id)>0 THEN ROUND(100.0*SUM(CASE WHEN a.present THEN 1 ELSE 0 END)/COUNT(a.id)) ELSE students.attendance END AS computed_attendance,COUNT(a.id) AS attendance_records_count,COALESCE(SUM(CASE WHEN a.present THEN 1 ELSE 0 END),0) AS attendance_present_count FROM students LEFT JOIN attendance_log a ON a.student_id=students.id WHERE group_code=? GROUP BY students.id ORDER BY COALESCE(list_position,2147483647),name", (group_code,))
+            students=rows(f"SELECT students.id,students.name,students.health,students.attendance,students.theory,students.practice,students.group_code,students.isu_id,students.enrollment_number,students.study_form,students.list_position,students.birth_date,students.theory_date,students.sport_before,students.elective,CASE WHEN COUNT(a.id)>0 THEN ROUND(100.0*SUM(CASE WHEN a.present THEN 1 ELSE 0 END)/COUNT(a.id)) ELSE students.attendance END AS computed_attendance,COUNT(a.id) AS attendance_records_count,COALESCE(SUM(CASE WHEN a.present THEN 1 ELSE 0 END),0) AS attendance_present_count FROM students LEFT JOIN attendance_log a ON a.student_id=students.id AND {ACADEMIC_ATTENDANCE} WHERE group_code=? GROUP BY students.id ORDER BY COALESCE(list_position,2147483647),name", (group_code,))
             achievements=rows("SELECT a.id,a.student_id,s.name,a.category,a.details,a.record_date,a.status,a.sport_type,a.distinction,a.age_group,a.order_basis,a.participant_role,a.event_result,a.event_status,a.note,a.document_name,a.team_name,a.source,a.semester,a.semester_hours FROM achievements a JOIN students s ON s.id=a.student_id WHERE s.group_code=? ORDER BY a.id DESC", (group_code,))
             physical_tests=rows("SELECT p.*,s.name FROM physical_tests p JOIN students s ON s.id=p.student_id WHERE s.group_code=? ORDER BY p.record_date DESC,p.id DESC", (group_code,))
             attendance_records=rows("SELECT student_id,present,topic,discipline,lesson_type,grade FROM attendance_log WHERE lesson_date=? AND discipline=? AND lesson_type=? AND student_id IN (SELECT id FROM students WHERE group_code=?)", (query.get("date", [date.today().isoformat()])[0],query.get("discipline",[""])[0],query.get("lesson_type",[""])[0],group_code)) if query.get("discipline") and query.get("lesson_type") else []
-            attendance_trend=rows("SELECT lesson_date,COUNT(*) AS total,SUM(CASE WHEN present THEN 1 ELSE 0 END) AS present FROM attendance_log WHERE student_id IN (SELECT id FROM students WHERE group_code=?) GROUP BY lesson_date ORDER BY lesson_date DESC LIMIT 7", (group_code,))
+            attendance_trend=rows(f"SELECT lesson_date,COUNT(*) AS total,SUM(CASE WHEN present THEN 1 ELSE 0 END) AS present FROM attendance_log a WHERE {ACADEMIC_ATTENDANCE} AND student_id IN (SELECT id FROM students WHERE group_code=?) GROUP BY lesson_date ORDER BY lesson_date DESC LIMIT 7", (group_code,))
             summary = {
                 "health": rows("SELECT health AS label,COUNT(*) AS count FROM students WHERE group_code=? GROUP BY health ORDER BY health", (group_code,)),
                 "theory": rows("SELECT theory AS label,COUNT(*) AS count FROM students WHERE group_code=? GROUP BY theory ORDER BY theory", (group_code,)),
                 "practice": rows("SELECT practice AS label,COUNT(*) AS count FROM students WHERE group_code=? GROUP BY practice ORDER BY practice", (group_code,)),
                 "achievements": rows("SELECT category AS label,COUNT(*) AS count FROM achievements a JOIN students s ON s.id=a.student_id WHERE s.group_code=? GROUP BY category ORDER BY category", (group_code,)),
-                "attendance": rows("SELECT COUNT(*) AS lessons,SUM(CASE WHEN present THEN 1 ELSE 0 END) AS present FROM attendance_log WHERE student_id IN (SELECT id FROM students WHERE group_code=?)", (group_code,))[0]
+                "attendance": rows(f"SELECT COUNT(*) AS lessons,SUM(CASE WHEN present THEN 1 ELSE 0 END) AS present FROM attendance_log a WHERE {ACADEMIC_ATTENDANCE} AND student_id IN (SELECT id FROM students WHERE group_code=?)", (group_code,))[0]
             }
             group_meta=rows("SELECT sports_organizer FROM academic_groups WHERE group_code=?",(group_code,))
             self.send_json({"students":students,"achievements":achievements,"physical_tests":physical_tests,"attendance_records":attendance_records,"attendance_trend":attendance_trend,"summary":summary,"group":group_code,"sports_organizer":group_meta[0]["sports_organizer"] if group_meta else None,"today":date.today().isoformat()}); return
@@ -1035,7 +1039,10 @@ class App(SimpleHTTPRequestHandler):
             if path=="/api/attendance":
                 if self.role_required("Преподаватель кафедры ФВ"): return
                 discipline=data.get("discipline"); lesson_type=data.get("lesson_type")
-                allowed=LESSON_TYPES if discipline==FITNESS_DISCIPLINES[0] else FITNESS_ACTIVITIES if discipline==FITNESS_DISCIPLINES[1] else ()
+                if discipline in SPORT_DISCIPLINES:
+                    allowed = SPORT_LESSON_TYPES
+                else:
+                    allowed = {FITNESS_DISCIPLINES[0]:LESSON_TYPES,FITNESS_DISCIPLINES[1]:FITNESS_ACTIVITIES}.get(discipline, ())
                 if lesson_type not in allowed: raise ValueError("Выберите занятие для указанной дисциплины.")
                 for item in data.get("items",[]): con.execute("INSERT INTO attendance_log(student_id,lesson_date,topic,discipline,lesson_type,grade,present) VALUES(?,?,?,?,?,?,?) ON CONFLICT(student_id,lesson_date,discipline,lesson_type) DO UPDATE SET topic=excluded.topic,grade=excluded.grade,present=excluded.present",(item["id"],data.get("lesson_date"),lesson_type,discipline,lesson_type,item.get("grade"),bool(item["present"])))
                 con.commit(); self.send_json({"ok":True}); return
