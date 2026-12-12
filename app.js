@@ -387,7 +387,10 @@ function go(view, mode, field) {
   $('#groupPickerRow').hidden = !['dashboard','students','attendance','physical','achievements','groupCard','health'].includes(view);
   if (view === 'attendance') resetAttendanceFlow();
   if (view === 'reports') renderConsolidated().catch(error=>toast(error.message));
-  if (view === 'teacherResults') loadTeacherResults();
+  if (view === 'teacherResults') {
+    if (mode === '1') teacherFaculty = '';
+    loadTeacherResults();
+  }
   if (view === 'armadaResults') loadArmadaResults();
   if (view === 'approvals') {
     approvalKind = field === 'health_elective' ? field : 'profile';
@@ -413,7 +416,7 @@ function go(view, mode, field) {
 }
 const teacherReportColumns = [
   ['Группа здоровья',['omg','ОМГ'],['pmg','ПМГ'],['smg','СМГ']],
-  ['Элективная ФКиС',['ofk','ОФК'],['swimming','Плавание'],['elective_smg','СМГ']],
+  ['Элективная ФКиС',['ofk','ОФП'],['swimming','Плавание'],['elective_smg','СМГ']],
   ['Спортивные занятия',['team','Сборная команда'],['section','Спортивная секция']],
   ['ВФСК «ГТО»',['gold','Золото'],['silver','Серебро'],['bronze','Бронза'],['gto','Всего']],
   ['Спортивный разряд и звание',['ms','МС'],['kms','КМС'],['rank1','I'],['rank2','II'],['rank3','III'],['rank','Всего']],
@@ -421,6 +424,7 @@ const teacherReportColumns = [
   ['Зачёт ФКиС',['credit','Зачёт'],['no_credit','Не зачёт']]
 ];
 let teacherReport, teacherReportRequest = 0, teacherReportGroups = false;
+let teacherFaculty = '';
 function renderTeacherReport(groups) {
   teacherReportGroups = groups;
   const {faculty,totals} = teacherReport;
@@ -429,31 +433,37 @@ function renderTeacherReport(groups) {
   const data = groups ? teacherReport.groups : [totals];
   $('#teacherFacultyBack').hidden = !groups;
   $('#teacherResultsTable').hidden = false;
+  const course = $('#teacherCourse').value;
   $('#teacherResultsTable').innerHTML = `<table>
-    <caption class="form-hint">${groups ? 'Учебные группы · ' : 'Итоги · '}${escapeHtml(faculty)}</caption>
+    <caption class="form-hint">${groups ? 'Учебные группы · ' : 'Итоги · '}${escapeHtml(faculty)}${course ? ` · ${Number(course)} курс` : ''}</caption>
     <thead><tr><th rowspan="2" scope="col">${groups?'Учебная группа':'Факультет'}</th><th rowspan="2" scope="col">Всего студентов</th>${headings}<th rowspan="2" scope="col">Действие</th></tr>
     <tr>${columns.map(([,label])=>`<th scope="col">${label}</th>`).join('')}</tr></thead>
     <tbody>${data.map(row=>`<tr><th scope="row">${escapeHtml(groups?row.group_name:faculty)}</th><td>${Number(row.total)}</td>
     ${columns.map(([key])=>`<td>${Number(row[key])}</td>`).join('')}
-    <td><button class="detail-button" ${groups?`data-teacher-group="${escapeHtml(row.group_code)}"`:'data-teacher-groups'}>Подробнее</button></td></tr>`).join('')}</tbody></table>`;
+    <td><button class="detail-button" ${groups?`data-teacher-group="${escapeHtml(row.group_code)}"`:'data-teacher-groups'}>Подробнее</button></td></tr>`).join('') || `<tr><td class="empty-state" colspan="${columns.length+3}">На этом курсе учебных групп пока нет.</td></tr>`}</tbody></table>`;
 }
 async function loadTeacherResults() {
   const request = ++teacherReportRequest;
-  const select = $('#teacherFaculty'), status = $('#teacherResultsStatus');
-  $('#teacherResultsTable').hidden = true;
+  const status = $('#teacherResultsStatus'), table = $('#teacherResultsTable');
+  table.hidden = true;
+  $('#teacherReportControls').hidden = !teacherFaculty;
   $('#teacherFacultyBack').hidden = true;
   status.textContent = 'Загружаем данные…';
   try {
-    if (select.options.length === 1) {
+    if (!teacherFaculty) {
       const {faculties} = await api('/api/teacher-results');
       if (request !== teacherReportRequest) return;
-      for (const faculty of faculties) select.add(new Option(faculty,faculty));
-    }
-    if (!select.value) {
-      status.textContent = select.options.length > 1 ? 'Выберите факультет.' : 'Факультеты пока не загружены.';
+      status.textContent = faculties.length ? '' : 'Факультеты пока не загружены.';
+      if (faculties.length) {
+        table.innerHTML = `<table><thead><tr><th scope="col">Факультет</th><th scope="col">Действие</th></tr></thead>
+          <tbody>${faculties.map(faculty=>`<tr><th scope="row">${escapeHtml(faculty)}</th>
+          <td><button class="detail-button" data-teacher-faculty="${escapeHtml(faculty)}" aria-label="Подробнее о факультете: ${escapeHtml(faculty)}">Подробнее</button></td></tr>`).join('')}</tbody></table>`;
+        table.hidden = false;
+      }
       return;
     }
-    const report = await api(`/api/teacher-results?faculty=${encodeURIComponent(select.value)}`);
+    const query = new URLSearchParams({faculty:teacherFaculty,course:$('#teacherCourse').value});
+    const report = await api(`/api/teacher-results?${query}`);
     if (request !== teacherReportRequest) return;
     teacherReport = report;
     renderTeacherReport(teacherReportGroups);
@@ -675,7 +685,7 @@ function closeGuide() { $('#tourMask').hidden=true; $('#tourSpotlight').removeAt
 let tour = [];
 const tourByRole = {
   "Преподаватель кафедры ФВ":[
-    {view:'teacherResults',target:'#teacherFaculty',title:'Сводные данные',text:'Выберите факультет. Кнопка «Подробнее» открывает учебные группы, затем ведомость выбранной группы и карточки студентов.'},
+    {view:'teacherResults',target:'#teacherResultsTable',title:'Сводные данные',text:'Откройте факультет из списка. В сводке можно выбрать курс и перейти к учебным группам и карточкам студентов.'},
     {view:'attendance',target:'#attendanceSetup',title:'Журнал посещаемости',text:'Выберите учебную дисциплину или спортивную деятельность, затем занятие и отметьте студентов. Для сборной и секции выберите «Тренировка».'},
     {view:'physical',target:'.physical-setup',title:'Физическая подготовленность',text:'Выберите студента, упражнение, дату и внесите результат. Оценка появится после загрузки нормативной таблицы.'}
   ],
@@ -708,6 +718,13 @@ document.addEventListener('click', async event => {
   const healthGroup = event.target.closest('[data-health-group]');
   const armadaGroup = event.target.closest('[data-armada-group]');
   const teacherGroup = event.target.closest('[data-teacher-group]');
+  const facultyButton = event.target.closest('[data-teacher-faculty]');
+  if (facultyButton) {
+    teacherFaculty = facultyButton.dataset.teacherFaculty;
+    teacherReportGroups = false;
+    $('#teacherCourse').value = '';
+    loadTeacherResults();
+  }
   if (event.target.closest('[data-teacher-groups]')) renderTeacherReport(true);
   if (teacherGroup) {
     go('groupCard');
@@ -913,7 +930,8 @@ for (const id of ['saveAchievement','saveAchievementEdit','saveStudent','saveStu
   button.onclick = event => runFormAction(button, () => action(event)).catch(error => toast(error.message));
 }
 $('.brand').onclick = event => { event.preventDefault(); go('roleHome'); };
-$('#teacherFaculty').onchange = () => { teacherReportGroups = false; loadTeacherResults(); };
+$('#teacherCourse').onchange = () => loadTeacherResults();
+$('#teacherFacultyListBack').onclick = () => { teacherFaculty = ''; loadTeacherResults(); };
 $('#teacherFacultyBack').onclick = () => renderTeacherReport(false);
 $('#backToArmadaSummary').onclick = () => loadArmadaResults();
 $('#backToHealthSummary').onclick = () => {

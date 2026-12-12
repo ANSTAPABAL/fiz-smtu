@@ -77,8 +77,9 @@
 
       <section id="teacherResults" class="view">
         <div class="page-heading"><h1>Сводные данные учебной (спортивной) деятельности</h1></div>
-        <article class="panel attendance-setup">
-          <label>Факультет<select id="teacherFaculty"><option value="">Выберите факультет</option></select></label>
+        <article class="panel attendance-setup" id="teacherReportControls" hidden>
+          <label>Курс<select id="teacherCourse"><option value="">Все курсы</option><option value="1">1 курс</option><option value="2">2 курс</option><option value="3">3 курс</option><option value="4">4 курс</option></select></label>
+          <button id="teacherFacultyListBack" class="secondary-button">← К факультетам</button>
           <button id="teacherFacultyBack" class="secondary-button" hidden>← К итогам факультета</button>
         </article>
         <p id="teacherResultsStatus" role="status"></p>
@@ -135,7 +136,7 @@
   <div class="tour-mask" id="tourMask" hidden aria-live="polite"><div class="tour-spotlight" id="tourSpotlight"></div><div class="tour-card"><span class="tour-count" id="tourCount">1 из 4</span><button class="close-modal" id="closeTour" aria-label="Закрыть обучение">×</button><h2 id="tourTitle"></h2><p id="tourText"></p><div class="tour-actions"><button class="link-button" id="tourSkip">Пропустить</button><button class="primary-button" id="tourNext">Далее</button></div></div></div>
   <div class="toast" id="toast" role="status"></div>
   <script src="form-actions.js?v=20261012"></script>
-  <script src="app.js?v=teacher-faculty-results"></script>
+  <script src="app.js?v=teacher-courses"></script>
   <script src="group-picker.js?v=20261010-workspace"></script>
   <script src="achievement-filters.js?v=20260923-categories"></script>
 </body>

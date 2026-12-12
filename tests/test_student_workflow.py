@@ -200,9 +200,25 @@ class StudentWorkflowTest(unittest.TestCase):
                 self.assertEqual(report["groups"][0][key], expected, key)
             self.assertEqual(report["groups"][0]["group_code"], "demo")
             self.assertNotIn(profile["name"], str(report))
+            con = server.connect()
+            con.execute("INSERT INTO academic_groups(group_code,display_code,faculty,course) VALUES(?,?,?,?)",
+                        ("second", "Демо-02", "Тестовый факультет", 2))
+            con.execute("INSERT INTO students(name,group_code,elective,health,attendance,theory,practice) VALUES(?,?,?, ?,0,?,?)",
+                        ("Студент второго курса","second","ОФП","основная","не указано","не указано"))
+            con.commit()
+            con.close()
+            base_url = "/api/teacher-results?" + urlencode({"faculty":"Тестовый факультет"})
+            second, _ = request(base_url + "&course=2", cookie=teacher)
+            self.assertEqual(second["totals"]["total"], 1)
+            self.assertEqual(second["totals"]["ofk"], 1)
+            self.assertEqual([group["group_code"] for group in second["groups"]], ["second"])
+            fourth, _ = request(base_url + "&course=4", cookie=teacher)
+            self.assertEqual(fourth["totals"]["total"], 0)
+            self.assertEqual(fourth["groups"], [])
+            request(base_url + "&course=5", 400, cookie=teacher)
             summary, _ = request("/api/group-health-summary", cookie=reviewer)
-            self.assertEqual(summary["rows"], [{"group_code": "demo", "group_name": "Демо-01",
-                                               "total": 2, "health_approved": 1, "elective_approved": 1}])
+            self.assertEqual(summary["rows"][0], {"group_code": "demo", "group_name": "Демо-01",
+                                                "total": 2, "health_approved": 1, "elective_approved": 1})
             request("/api/group-health-summary?group=demo", 403, cookie=student)
             details, _ = request("/api/group-health-summary?group=demo", cookie=reviewer)
             members = {row["name"]: row for row in details["rows"]}

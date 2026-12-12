@@ -414,16 +414,18 @@ TEACHER_METRICS = (
     "athlete", "volunteer", "credit", "no_credit"
 )
 
-def teacher_faculty_results(faculty):
+def teacher_faculty_results(faculty, course=None):
     roster = rows(f"""SELECT s.id,s.group_code,COALESCE(NULLIF(g.display_code,''),s.group_code) AS group_name,
-                      s.health,s.elective,s.theory {TEACHER_ROSTER}
+                      s.health,s.elective,s.theory,COALESCE(g.course,s.course) AS course {TEACHER_ROSTER}
                       WHERE {TEACHER_FACULTY}=? ORDER BY group_name,s.group_code""", (faculty,))
     if not roster:
         return None
+    if course is not None:
+        roster = [student for student in roster if student["course"] == course]
     flags = {s["id"]: {"total"} for s in roster}
     normalize = lambda value: " ".join((value or "").casefold().replace("ё","е").split())
     health = {"основная":"omg","подготовительная":"pmg","специальная":"smg","омг":"omg","пмг":"pmg","смг":"smg"}
-    electives = {"общая физическая подготовка":"ofk","офк":"ofk","плавание":"swimming",
+    electives = {"общая физическая подготовка":"ofk","офп":"ofk","офк":"ofk","плавание":"swimming",
                  "смг":"elective_smg","специальная медицинская группа":"elective_smg"}
     marks = rows(f"""SELECT student_id,grade,present FROM (
         SELECT l.student_id,l.grade,l.present,ROW_NUMBER() OVER(PARTITION BY l.student_id ORDER BY l.lesson_date DESC,l.id DESC) AS position
@@ -707,7 +709,10 @@ class App(SimpleHTTPRequestHandler):
             if not faculty:
                 self.send_json({"faculties":[row["faculty"] for row in rows(
                     f"SELECT DISTINCT {TEACHER_FACULTY} AS faculty {TEACHER_ROSTER} ORDER BY faculty")]}); return
-            report = teacher_faculty_results(faculty)
+            course = query.get("course", [""])[0]
+            if course and course not in ("1","2","3","4"):
+                self.send_json({"error":"Выберите курс с 1-го по 4-й."},400); return
+            report = teacher_faculty_results(faculty, int(course) if course else None)
             self.send_json(report or {"error":"Факультет не найден."},200 if report else 404); return
         if path == "/api/group-health-summary":
             if self.role_required("Ответственный исполнитель кафедры ФВ"): return
