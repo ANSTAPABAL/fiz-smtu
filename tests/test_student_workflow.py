@@ -144,8 +144,8 @@ class StudentWorkflowTest(unittest.TestCase):
                                  "password": "test-armada-password", "role": server.ROLES[1]})
             _, teacher = request("/api/login", data={"username": "test-teacher",
                                   "password": "test-teacher-password", "role": server.ROLES[0]})
-            def award(status=201, **fields):
-                request("/api/achievements", status, dict(fields, student_id=student_id), armada)
+            def award(expected_status=201, **fields):
+                request("/api/achievements", expected_status, dict(fields, student_id=student_id), armada)
             award(category="ВФСК «ГТО»", distinction="Бронзовый знак", age_group="VIII ступень")
             award(category="Спортивное звание (разряд)", distinction="Второй разряд", sport_type="Плавание")
             award(400, category="Сборная команда", team_name="Сборная", semester=2, semester_hours=-1)
@@ -186,6 +186,20 @@ class StudentWorkflowTest(unittest.TestCase):
             armada_details, _ = request("/api/armada-results?group=demo", cookie=armada)
             self.assertEqual(len(armada_details["students"]), 2)
             self.assertEqual({item["semester_hours"] for item in armada_details["achievements"] if item["semester"]}, {32.5,40,16})
+            award(category="ВФСК «ГТО»", distinction="Бронзовый знак", age_group="VIII ступень")
+            award(category="ВФСК «ГТО»", distinction="Серебряный знак", age_group="VIII ступень", status="На проверке")
+            award(category="Спортивное звание (разряд)", distinction="Второй разряд", sport_type="Лыжи")
+            request("/api/teacher-results", 403, cookie=armada)
+            faculties, _ = request("/api/teacher-results", cookie=teacher)
+            self.assertEqual(faculties["faculties"], ["Тестовый факультет"])
+            report, _ = request("/api/teacher-results?" + urlencode({"faculty":"Тестовый факультет"}), cookie=teacher)
+            metrics = {"total":2,"omg":2,"gto":1,"bronze":1,"gold":0,"silver":0,"rank":1,"rank2":1,
+                       "team":1,"section":1,"athlete":1,"volunteer":1,"credit":1,"no_credit":0}
+            for key, expected in metrics.items():
+                self.assertEqual(report["totals"][key], expected, key)
+                self.assertEqual(report["groups"][0][key], expected, key)
+            self.assertEqual(report["groups"][0]["group_code"], "demo")
+            self.assertNotIn(profile["name"], str(report))
             summary, _ = request("/api/group-health-summary", cookie=reviewer)
             self.assertEqual(summary["rows"], [{"group_code": "demo", "group_name": "Демо-01",
                                                "total": 2, "health_approved": 1, "elective_approved": 1}])

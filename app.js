@@ -98,7 +98,7 @@ window.updateGroupLabels = updateGroupLabels;
 const workspaceSections = {
     "Преподаватель кафедры ФВ":[[
       ['attendance','Посещаемость занятий'], ['physical','Физическая подготовленность']
-    ],[['dashboard','Обзор группы'],['students','Карточка студента'],['groupCard','Карточка группы'],['reports','Сводные данные']]],
+    ],[['teacherResults','Сводные данные учебной (спортивной) деятельности']]],
     "Сотрудник ССК «Армада»":[[
       ['achievements','Спортивный разряд (звание)','rank'], ['achievements','ВФСК «ГТО»','gto'],
       ['achievements','Сборная команда','team'], ['achievements','Спортивная секция','section'],
@@ -168,8 +168,8 @@ function renderGroupRoster() {
     const events=records.filter(item=>categoryKey(item.category)==='event');
     const achievement=events.map(item=>[item.details,item.event_result||item.participant_role].filter(Boolean).join(': ')).filter(Boolean);
     const initialsName=student.name.split(/\s+/).map((part,i)=>i?`${part[0]}.`:part).join(' ');
-    return `<tr><td>${index+1}</td><td><button class="detail-button" data-student="${student.id}">${escapeHtml(initialsName)}</button></td><td>${escapeHtml(student.health||'не указана')}</td><td>${escapeHtml(student.theory||'не указано')}</td><td>${escapeHtml(student.practice||'не указано')}</td><td>не указано</td><td>${escapeHtml(teams.join(', ')||'—')}</td><td>${escapeHtml(gto.join(', ')||'—')}</td><td>${escapeHtml(ranks.join(', ')||'—')}</td><td>${escapeHtml(achievement.join('; ')||'—')}</td><td>${events.filter(item=>item.participant_role==='Участник').length}</td><td>${events.filter(item=>item.participant_role==='Волонтер').length}</td></tr>`;
-  }).join('')||'<tr><td colspan="12" class="empty-state">Список группы пуст.</td></tr>';
+    return `<tr><td>${index+1}</td><td><button class="detail-button" data-student="${student.id}">${escapeHtml(initialsName)}</button></td><td>${escapeHtml(student.health||'не указана')}</td><td>${escapeHtml(student.theory||'не указано')}</td><td>${escapeHtml(student.practice||'не указано')}</td><td>не указано</td><td>${escapeHtml(teams.join(', ')||'—')}</td><td>${escapeHtml(gto.join(', ')||'—')}</td><td>${escapeHtml(ranks.join(', ')||'—')}</td><td>${escapeHtml(achievement.join('; ')||'—')}</td><td>${events.filter(item=>item.participant_role==='Участник').length}</td><td>${events.filter(item=>item.participant_role==='Волонтер').length}</td><td><button class="detail-button" data-student="${student.id}" aria-label="Подробнее о студенте ${escapeHtml(student.name)}">Подробнее</button></td></tr>`;
+  }).join('')||'<tr><td colspan="13" class="empty-state">Список группы пуст.</td></tr>';
 }
 function renderPhysical() {
   const position = new Map(students.map((student, index) => [student.id, index + 1]));
@@ -380,12 +380,14 @@ function resetAttendanceFlow() {
   $('#attendanceSubtitle').innerHTML = `Группа <span data-group-label>${escapeHtml(window.groupDisplayName?.(activeGroup) || activeGroup)}</span> · выберите учебную дисциплину или спортивную деятельность`;
 }
 function go(view, mode, field) {
-  if (!appSession || (view !== 'roleHome' && !workspaceSections[selectedRole].flat().some(([section])=>section===view))) return;
+  const teacherDetails = selectedRole === 'Преподаватель кафедры ФВ' && ['groupCard','students'].includes(view);
+  if (!appSession || (view !== 'roleHome' && !teacherDetails && !workspaceSections[selectedRole].flat().some(([section])=>section===view))) return;
   document.querySelectorAll('.view').forEach(section => section.classList.toggle('active-view', section.id === view));
   $('#workspaceReturn').hidden = view === 'roleHome';
   $('#groupPickerRow').hidden = !['dashboard','students','attendance','physical','achievements','groupCard','health'].includes(view);
   if (view === 'attendance') resetAttendanceFlow();
   if (view === 'reports') renderConsolidated().catch(error=>toast(error.message));
+  if (view === 'teacherResults') loadTeacherResults();
   if (view === 'armadaResults') loadArmadaResults();
   if (view === 'approvals') {
     approvalKind = field === 'health_elective' ? field : 'profile';
@@ -408,6 +410,57 @@ function go(view, mode, field) {
     input?.focus({preventScroll:true});
     input?.scrollIntoView({block:'nearest',behavior:'smooth'});
   });
+}
+const teacherReportColumns = [
+  ['Группа здоровья',['omg','ОМГ'],['pmg','ПМГ'],['smg','СМГ']],
+  ['Элективная ФКиС',['ofk','ОФК'],['swimming','Плавание'],['elective_smg','СМГ']],
+  ['Спортивные занятия',['team','Сборная команда'],['section','Спортивная секция']],
+  ['ВФСК «ГТО»',['gold','Золото'],['silver','Серебро'],['bronze','Бронза'],['gto','Всего']],
+  ['Спортивный разряд и звание',['ms','МС'],['kms','КМС'],['rank1','I'],['rank2','II'],['rank3','III'],['rank','Всего']],
+  ['Спортивные мероприятия',['athlete','Участник'],['volunteer','Волонтёр']],
+  ['Зачёт ФКиС',['credit','Зачёт'],['no_credit','Не зачёт']]
+];
+let teacherReport, teacherReportRequest = 0, teacherReportGroups = false;
+function renderTeacherReport(groups) {
+  teacherReportGroups = groups;
+  const {faculty,totals} = teacherReport;
+  const columns = teacherReportColumns.flatMap(([, ...items])=>items);
+  const headings = teacherReportColumns.map(([label,...items])=>`<th scope="colgroup" colspan="${items.length}">${label}</th>`).join('');
+  const data = groups ? teacherReport.groups : [totals];
+  $('#teacherFacultyBack').hidden = !groups;
+  $('#teacherResultsTable').hidden = false;
+  $('#teacherResultsTable').innerHTML = `<table>
+    <caption class="form-hint">${groups ? 'Учебные группы · ' : 'Итоги · '}${escapeHtml(faculty)}</caption>
+    <thead><tr><th rowspan="2" scope="col">${groups?'Учебная группа':'Факультет'}</th><th rowspan="2" scope="col">Всего студентов</th>${headings}<th rowspan="2" scope="col">Действие</th></tr>
+    <tr>${columns.map(([,label])=>`<th scope="col">${label}</th>`).join('')}</tr></thead>
+    <tbody>${data.map(row=>`<tr><th scope="row">${escapeHtml(groups?row.group_name:faculty)}</th><td>${Number(row.total)}</td>
+    ${columns.map(([key])=>`<td>${Number(row[key])}</td>`).join('')}
+    <td><button class="detail-button" ${groups?`data-teacher-group="${escapeHtml(row.group_code)}"`:'data-teacher-groups'}>Подробнее</button></td></tr>`).join('')}</tbody></table>`;
+}
+async function loadTeacherResults() {
+  const request = ++teacherReportRequest;
+  const select = $('#teacherFaculty'), status = $('#teacherResultsStatus');
+  $('#teacherResultsTable').hidden = true;
+  $('#teacherFacultyBack').hidden = true;
+  status.textContent = 'Загружаем данные…';
+  try {
+    if (select.options.length === 1) {
+      const {faculties} = await api('/api/teacher-results');
+      if (request !== teacherReportRequest) return;
+      for (const faculty of faculties) select.add(new Option(faculty,faculty));
+    }
+    if (!select.value) {
+      status.textContent = select.options.length > 1 ? 'Выберите факультет.' : 'Факультеты пока не загружены.';
+      return;
+    }
+    const report = await api(`/api/teacher-results?faculty=${encodeURIComponent(select.value)}`);
+    if (request !== teacherReportRequest) return;
+    teacherReport = report;
+    renderTeacherReport(teacherReportGroups);
+    status.textContent = '';
+  } catch (error) {
+    if (request === teacherReportRequest) status.textContent = error.message;
+  }
 }
 let armadaResultsRequest = 0;
 async function loadArmadaResults(group = '', name = '') {
@@ -622,8 +675,7 @@ function closeGuide() { $('#tourMask').hidden=true; $('#tourSpotlight').removeAt
 let tour = [];
 const tourByRole = {
   "Преподаватель кафедры ФВ":[
-    {view:'dashboard',target:'.metric-grid',title:'Рабочее место преподавателя',text:'На главном экране видны выбранная группа, посещаемость и данные, требующие внимания.'},
-    {view:'students',target:'#studentsBody',title:'Карточки студентов',text:'Откройте список группы и карточку студента. Данные списка доступны для просмотра.'},
+    {view:'teacherResults',target:'#teacherFaculty',title:'Сводные данные',text:'Выберите факультет. Кнопка «Подробнее» открывает учебные группы, затем ведомость выбранной группы и карточки студентов.'},
     {view:'attendance',target:'#attendanceSetup',title:'Журнал посещаемости',text:'Выберите учебную дисциплину или спортивную деятельность, затем занятие и отметьте студентов. Для сборной и секции выберите «Тренировка».'},
     {view:'physical',target:'.physical-setup',title:'Физическая подготовленность',text:'Выберите студента, упражнение, дату и внесите результат. Оценка появится после загрузки нормативной таблицы.'}
   ],
@@ -655,6 +707,13 @@ document.addEventListener('click', async event => {
   const healthSave = event.target.closest('[data-save-health]');
   const healthGroup = event.target.closest('[data-health-group]');
   const armadaGroup = event.target.closest('[data-armada-group]');
+  const teacherGroup = event.target.closest('[data-teacher-group]');
+  if (event.target.closest('[data-teacher-groups]')) renderTeacherReport(true);
+  if (teacherGroup) {
+    go('groupCard');
+    $('#groupRosterBody').innerHTML = '<tr><td colspan="13" class="empty-state">Загружаем группу…</td></tr>';
+    window.setActiveGroup(teacherGroup.dataset.teacherGroup);
+  }
   if (healthGroup) openHealthDetails(healthGroup);
   if (armadaGroup) loadArmadaResults(armadaGroup.dataset.armadaGroup,armadaGroup.dataset.groupName);
   if (goButton) {
@@ -854,6 +913,8 @@ for (const id of ['saveAchievement','saveAchievementEdit','saveStudent','saveStu
   button.onclick = event => runFormAction(button, () => action(event)).catch(error => toast(error.message));
 }
 $('.brand').onclick = event => { event.preventDefault(); go('roleHome'); };
+$('#teacherFaculty').onchange = () => { teacherReportGroups = false; loadTeacherResults(); };
+$('#teacherFacultyBack').onclick = () => renderTeacherReport(false);
 $('#backToArmadaSummary').onclick = () => loadArmadaResults();
 $('#backToHealthSummary').onclick = () => {
   $('#groupHealthDetails').hidden = true;

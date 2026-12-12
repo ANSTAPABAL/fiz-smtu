@@ -69,11 +69,21 @@
       </section>
 
       <section id="groupCard" class="view">
+        <button class="text-button" data-go="teacherResults">← К сводке по учебным группам</button>
         <div class="breadcrumbs">Главная <span>/</span> Результаты <span>/</span> Карточка группы</div>
         <div class="page-heading"><div><h1>Карточка группы <span data-group-label>0905</span></h1><p>Сводная ведомость группы · данные только для просмотра</p></div><div class="heading-actions"><button class="secondary-button" data-go="students">Открыть список студентов</button><button class="secondary-button" id="exportGroupRoster">⇩ Скачать XLSX</button></div></div>
-        <article class="panel table-panel"><div class="panel-head"><div><h2>Состав и учет группы</h2><p>Оценки, здоровье и спортивные достижения</p></div></div><div class="table-wrap"><table><thead><tr><th>№ п/п</th><th>Фамилия, инициалы</th><th>Группа здоровья</th><th>ТиМ ФКиС</th><th>Практика ФКиС</th><th>Общая оценка ФКиС</th><th>Сборная команда</th><th>ВФСК «ГТО»</th><th>Спортивное звание (разряд)</th><th>Спортивное достижение</th><th>Участник</th><th>Волонтер</th></tr></thead><tbody id="groupRosterBody"></tbody></table></div><div class="group-organizer"><label for="groupOrganizerName">Спортивный организатор группы</label><input id="groupOrganizerName" maxlength="160" placeholder="Фамилия Имя Отчество" /><button class="secondary-button" id="saveGroupOrganizer">Сохранить</button></div></article>
+        <article class="panel table-panel"><div class="panel-head"><div><h2>Состав и учет группы</h2><p>Оценки, здоровье и спортивные достижения</p></div></div><div class="table-wrap"><table><thead><tr><th>№ п/п</th><th>Фамилия, инициалы</th><th>Группа здоровья</th><th>ТиМ ФКиС</th><th>Практика ФКиС</th><th>Общая оценка ФКиС</th><th>Сборная команда</th><th>ВФСК «ГТО»</th><th>Спортивное звание (разряд)</th><th>Спортивное достижение</th><th>Участник</th><th>Волонтер</th><th>Карточка студента</th></tr></thead><tbody id="groupRosterBody"></tbody></table></div><div class="group-organizer"><label for="groupOrganizerName">Спортивный организатор группы</label><input id="groupOrganizerName" maxlength="160" placeholder="Фамилия Имя Отчество" /><button class="secondary-button" id="saveGroupOrganizer">Сохранить</button></div></article>
       </section>
 
+      <section id="teacherResults" class="view">
+        <div class="page-heading"><h1>Сводные данные учебной (спортивной) деятельности</h1></div>
+        <article class="panel attendance-setup">
+          <label>Факультет<select id="teacherFaculty"><option value="">Выберите факультет</option></select></label>
+          <button id="teacherFacultyBack" class="secondary-button" hidden>← К итогам факультета</button>
+        </article>
+        <p id="teacherResultsStatus" role="status"></p>
+        <article class="panel table-wrap" id="teacherResultsTable" hidden></article>
+      </section>
       <section id="reports" class="view">
         <article id="groupHealthSummary" class="panel table-wrap" hidden>
           <h2>Группы здоровья и элективные дисциплины</h2>
@@ -125,7 +135,7 @@
   <div class="tour-mask" id="tourMask" hidden aria-live="polite"><div class="tour-spotlight" id="tourSpotlight"></div><div class="tour-card"><span class="tour-count" id="tourCount">1 из 4</span><button class="close-modal" id="closeTour" aria-label="Закрыть обучение">×</button><h2 id="tourTitle"></h2><p id="tourText"></p><div class="tour-actions"><button class="link-button" id="tourSkip">Пропустить</button><button class="primary-button" id="tourNext">Далее</button></div></div></div>
   <div class="toast" id="toast" role="status"></div>
   <script src="form-actions.js?v=20261012"></script>
-  <script src="app.js?v=trainer-attendance"></script>
+  <script src="app.js?v=teacher-faculty-results"></script>
   <script src="group-picker.js?v=20261010-workspace"></script>
   <script src="achievement-filters.js?v=20260923-categories"></script>
 </body>

@@ -406,6 +406,71 @@ ARMADA_RECORD = """(a.source='armada' OR (a.source IS NULL
     AND a.category <> 'Спортивное достижение'))"""
 ARMADA_ACTIVE = ARMADA_RECORD + " AND COALESCE(a.status,'') NOT IN ('На проверке','Не действует','Исключен','Отклонено')"
 
+TEACHER_FACULTY = "COALESCE(NULLIF(TRIM(g.faculty),''),NULLIF(TRIM(s.faculty),''),'Факультет не указан')"
+TEACHER_ROSTER = "FROM students s LEFT JOIN academic_groups g ON g.group_code=s.group_code"
+TEACHER_METRICS = (
+    "total", "omg", "pmg", "smg", "ofk", "swimming", "elective_smg", "team", "section",
+    "gold", "silver", "bronze", "gto", "ms", "kms", "rank1", "rank2", "rank3", "rank",
+    "athlete", "volunteer", "credit", "no_credit"
+)
+
+def teacher_faculty_results(faculty):
+    roster = rows(f"""SELECT s.id,s.group_code,COALESCE(NULLIF(g.display_code,''),s.group_code) AS group_name,
+                      s.health,s.elective,s.theory {TEACHER_ROSTER}
+                      WHERE {TEACHER_FACULTY}=? ORDER BY group_name,s.group_code""", (faculty,))
+    if not roster:
+        return None
+    flags = {s["id"]: {"total"} for s in roster}
+    normalize = lambda value: " ".join((value or "").casefold().replace("ё","е").split())
+    health = {"основная":"omg","подготовительная":"pmg","специальная":"smg","омг":"omg","пмг":"pmg","смг":"smg"}
+    electives = {"общая физическая подготовка":"ofk","офк":"ofk","плавание":"swimming",
+                 "смг":"elective_smg","специальная медицинская группа":"elective_smg"}
+    marks = rows(f"""SELECT student_id,grade,present FROM (
+        SELECT l.student_id,l.grade,l.present,ROW_NUMBER() OVER(PARTITION BY l.student_id ORDER BY l.lesson_date DESC,l.id DESC) AS position
+        FROM attendance_log l JOIN students s ON s.id=l.student_id LEFT JOIN academic_groups g ON g.group_code=s.group_code
+        WHERE {TEACHER_FACULTY}=? AND l.discipline=? AND
+              (l.lesson_type='Зачет' OR (l.lesson_type='Зачет с оценкой' AND NULLIF(TRIM(l.grade),'') IS NOT NULL))
+    ) ranked WHERE position=1""", (faculty,FITNESS_DISCIPLINES[0]))
+    credits = {m["student_id"]: normalize(m["grade"] or ("Зачет" if m["present"] else "Не зачет")) for m in marks}
+    for student in roster:
+        metric = flags[student["id"]]
+        for value in (health.get(normalize(student["health"])), electives.get(normalize(student["elective"]))):
+            if value: metric.add(value)
+        credit = credits.get(student["id"], normalize(student["theory"]))
+        if credit in ("зачет","отлично","хорошо","удовлетворительно"): metric.add("credit")
+        if credit in ("не зачет","незачет","неудовлетворительно"): metric.add("no_credit")
+    for award in rows(f"""SELECT a.student_id,a.category,a.distinction,a.participant_role
+        FROM achievements a JOIN students s ON s.id=a.student_id LEFT JOIN academic_groups g ON g.group_code=s.group_code
+        WHERE {TEACHER_FACULTY}=? AND {ARMADA_ACTIVE}""", (faculty,)):
+        metric = flags.get(award["student_id"])
+        if metric is None: continue
+        category, value = award["category"], normalize(award["distinction"])
+        if category == "ВФСК «ГТО»":
+            for prefix,key in (("золот","gold"),("серебр","silver"),("бронз","bronze")):
+                if value.startswith(prefix): metric.update(("gto",key))
+        elif category == "Спортивное звание (разряд)":
+            for prefixes,key in ((("кандидат","кмс"),"kms"),(("мастер","мс"),"ms"),
+                                 (("перв","i разряд","1"),"rank1"),(("втор","ii разряд","2"),"rank2"),
+                                 (("трет","iii разряд","3"),"rank3")):
+                if value.startswith(prefixes): metric.update(("rank",key))
+            if value in ("i","ii","iii"): metric.update(("rank",f"rank{len(value)}"))
+        elif category in ("Сборная команда","Сборная команда (секция)"): metric.add("team")
+        elif category == "Спортивная секция": metric.add("section")
+        elif category == "Спортивное мероприятие":
+            role = normalize(award["participant_role"])
+            if role in ("участник","спортсмен"): metric.add("athlete")
+            if role == "волонтер": metric.add("volunteer")
+    totals = dict.fromkeys(TEACHER_METRICS,0)
+    groups = {}
+    for student in roster:
+        code = student["group_code"]
+        if code not in groups:
+            groups[code] = {"group_code":code,"group_name":student["group_name"],**dict.fromkeys(TEACHER_METRICS,0)}
+        for key in flags[student["id"]]:
+            totals[key] += 1
+            groups[code][key] += 1
+    return {"faculty":faculty,"totals":totals,"groups":list(groups.values())}
+
 def armada_membership_values(data, required=False):
     if data["category"] not in ("Сборная команда","Спортивная секция","Сборная команда (секция)"):
         return None, None
@@ -636,6 +701,14 @@ class App(SimpleHTTPRequestHandler):
             self.send_header("Cache-Control","private, no-store")
             self.send_header("Content-Length",str(len(raw)))
             self.end_headers(); self.wfile.write(raw); return
+        if path == "/api/teacher-results":
+            if self.role_required("Преподаватель кафедры ФВ"): return
+            faculty = query.get("faculty", [""])[0]
+            if not faculty:
+                self.send_json({"faculties":[row["faculty"] for row in rows(
+                    f"SELECT DISTINCT {TEACHER_FACULTY} AS faculty {TEACHER_ROSTER} ORDER BY faculty")]}); return
+            report = teacher_faculty_results(faculty)
+            self.send_json(report or {"error":"Факультет не найден."},200 if report else 404); return
         if path == "/api/group-health-summary":
             if self.role_required("Ответственный исполнитель кафедры ФВ"): return
             group = query.get("group", [""])[0]
