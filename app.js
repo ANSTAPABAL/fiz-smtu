@@ -6,6 +6,9 @@ let activeGroup = localStorage.getItem('fkis-active-group') || '0905';
 let selectedStudentId = null;
 let selectedAchievementId = null;
 let activeDiscipline = '';
+let attendanceRoster = [];
+let attendanceRequest = 0;
+let attendanceReady = false;
 let activeLessonType = '';
 let studentFilter = 'all';
 let selectedRole = 'Преподаватель кафедры ФВ';
@@ -132,10 +135,6 @@ function showRole() {
 function render() {
   const displayedGroup = window.groupDisplayName?.(activeGroup) || activeGroup;
   $('#studentsBody').innerHTML = students.map((student, index) => `<tr><td>${index + 1}</td><td><div class="student-cell"><span class="avatar">${escapeHtml(initials(student.name))}</span><div><b>${escapeHtml(student.name)}</b><small>${escapeHtml(displayedGroup)}${student.isu_id ? ` · ИСУ ${escapeHtml(student.isu_id)}` : ''}</small></div></div></td><td>${escapeHtml(student.health || 'не указана')}</td><td><span class="status ${Number(student.attendance) < 70 && Number(student.attendance) > 0 ? 'bad' : Number(student.attendance) >= 70 ? 'good' : 'warn'}">${Number(student.attendance) > 0 ? `${student.attendance}%` : 'нет данных'}</span></td><td><span class="status ${statusClass(student.theory)}">${escapeHtml(student.theory || 'не указано')}${student.theory_date ? `<small class="date-note">${displayDate(student.theory_date)}</small>` : ''}</span></td><td><span class="status ${statusClass(student.practice)}">${escapeHtml(student.practice || 'не указано')}</span></td><td><button class="detail-button" data-student="${student.id}">Карточка</button></td></tr>`).join('');
-  $('#attendanceBody').innerHTML = students.map((student, index) => {
-    const graded=activeLessonType==='Зачет с оценкой', credit=activeLessonType==='Зачет';
-    return `<tr><td>${index + 1}</td><td><div class="student-cell"><span class="avatar">${escapeHtml(initials(student.name))}</span><b>${escapeHtml(student.name)}</b></div></td><td>${escapeHtml(student.health || 'не указана')}</td>${graded?`<td><select class="attendance-grade" data-grade-student="${student.id}"><option value="">Выберите оценку</option>${['Отлично','Хорошо','Удовлетворительно','Неудовлетворительно'].map(grade=>`<option ${student.grade===grade?'selected':''}>${grade}</option>`).join('')}</select></td>`:`<td><div class="attendance-toggle" data-id="${student.id}"><button class="${student.present ? 'on' : ''}" data-set="true">${credit?'Зачет':'Присутствовал'}</button><button class="${!student.present ? 'off' : ''}" data-set="false">${credit?'Не зачет':'Отсутствовал'}</button></div></td>`}</tr>`;
-  }).join('');
   $('#healthBody').innerHTML=students.map((student,index)=>`<tr><td>${index+1}</td><td><b>${escapeHtml(student.name)}</b></td><td><select data-health-student="${student.id}" aria-label="Группа здоровья: ${escapeHtml(student.name)}"><option value="" ${!['основная','подготовительная','специальная'].includes(String(student.health).toLowerCase())?'selected':''}>Выберите группу здоровья</option>${['основная','подготовительная','специальная'].map(value=>`<option ${String(student.health).toLowerCase()===value?'selected':''}>${value}</option>`).join('')}</select></td><td><button class="detail-button" data-save-health="${student.id}">Сохранить</button></td></tr>`).join('')||'<tr><td colspan="4" class="empty-state">Список группы пуст.</td></tr>';
   $('#achievementBody').innerHTML = achievements.filter(item=>item.source==='armada' ||
     (!item.source && item.details !== 'До поступления в вуз' && item.category !== 'Спортивное достижение')).map(item => {
@@ -148,7 +147,6 @@ function render() {
   const studentOptions = students.map(student => `<option value="${student.id}" data-birth="${escapeHtml(student.birth_date||'')}">${escapeHtml(student.name)}</option>`).join('');
   $('#achievementStudent').innerHTML = studentOptions;
   $('#physicalStudent').innerHTML = studentOptions;
-  $('#attendanceStudentCount').textContent = students.length;
   $('#studentListSummary').textContent = `${students.length} студентов · список из ИСУ`;
   $('#filterAll').textContent = `Все · ${students.length}`;
   $('#filterCredit').textContent = `Зачет · ${students.filter(s => s.practice === 'зачет').length}`;
@@ -245,13 +243,10 @@ function applyStudentFilter() {
 }
 async function load() {
   const request = ++groupLoadRequest;
-  const dateValue = $('#lessonDate')?.value || todayLocal();
-  const attendanceQuery=activeDiscipline&&activeLessonType?`&discipline=${encodeURIComponent(activeDiscipline)}&lesson_type=${encodeURIComponent(activeLessonType)}`:'';
-  const data = await api(`/api/bootstrap?group=${encodeURIComponent(activeGroup)}&date=${encodeURIComponent(dateValue)}${attendanceQuery}`);
+  const data = await api(`/api/bootstrap?group=${encodeURIComponent(activeGroup)}`);
   if (request !== groupLoadRequest) return;
   activeGroup = data.group || activeGroup;
-  const attendanceMap = new Map((data.attendance_records || []).map(row => [Number(row.student_id),row]));
-  students = (data.students || []).map(student => ({...student,attendance:student.computed_attendance ?? student.attendance,present:Number(attendanceMap.get(Number(student.id))?.present || 0)===1,grade:attendanceMap.get(Number(student.id))?.grade||''}));
+  students = (data.students || []).map(student => ({...student,attendance:student.computed_attendance ?? student.attendance}));
   achievements = data.achievements || [];
   physicalTests = data.physical_tests || [];
   summary = data.summary || {};
@@ -363,17 +358,22 @@ window.setActiveGroup = group => {
   activeGroup = group;
   localStorage.setItem('fkis-active-group', group);
   updateGroupLabels();
+  if ($('#attendance').classList.contains('active-view') && activeDiscipline && !sportsAttendance.includes(activeDiscipline)) {
+    loadAttendance();
+  }
   load().then(()=>toast(`Открыта группа ${window.groupDisplayName?.(group) || group}.`)).catch(()=>toast('Не удалось загрузить данные группы.'));
 };
 function resetAttendanceFlow() {
+  attendanceRequest++;
+  attendanceReady = false;
+  attendanceRoster = [];
   activeDiscipline = '';
   activeLessonType = '';
   $('#disciplineSelect').value = '';
   $('#confirmDiscipline').disabled = true;
   $('#lessonTopic').value = '';
   $('#lessonTopic').innerHTML='<option value="">Выберите занятие</option>';
-  $('#attendanceStatusHeading').hidden = false;
-  $('#attendanceGradeHeading').hidden = true;
+  $('#groupPickerRow').hidden = false;
   $('#attendanceSetup').hidden = false;
   $('#attendanceJournal').hidden = true;
   $('#saveAttendance').hidden = true;
@@ -434,11 +434,11 @@ function renderTeacherReport(groups) {
   $('#teacherFacultyBack').hidden = !groups;
   $('#teacherResultsTable').hidden = false;
   const course = $('#teacherCourse').value;
-  $('#teacherResultsTable').innerHTML = `<table>
+  $('#teacherResultsTable').innerHTML = `<table class="teacher-counts">
     <caption class="form-hint">${groups ? 'Учебные группы · ' : 'Итоги · '}${escapeHtml(faculty)}${course ? ` · ${Number(course)} курс` : ''}</caption>
-    <thead><tr><th rowspan="2" scope="col">${groups?'Учебная группа':'Факультет'}</th><th rowspan="2" scope="col">Всего студентов</th>${headings}<th rowspan="2" scope="col">Действие</th></tr>
+    <thead><tr><th class="report-identity" rowspan="2" scope="col">${groups?'Учебная группа':'Факультет'}</th><th rowspan="2" scope="col">Всего студентов</th>${headings}<th rowspan="2" scope="col">Действие</th></tr>
     <tr>${columns.map(([,label])=>`<th scope="col">${label}</th>`).join('')}</tr></thead>
-    <tbody>${data.map(row=>`<tr><th scope="row">${escapeHtml(groups?row.group_name:faculty)}</th><td>${Number(row.total)}</td>
+    <tbody>${data.map(row=>`<tr><th class="report-identity" scope="row">${escapeHtml(groups?row.group_name:faculty)}</th><td>${Number(row.total)}</td>
     ${columns.map(([key])=>`<td>${Number(row[key])}</td>`).join('')}
     <td><button class="detail-button" ${groups?`data-teacher-group="${escapeHtml(row.group_code)}"`:'data-teacher-groups'}>Подробнее</button></td></tr>`).join('') || `<tr><td class="empty-state" colspan="${columns.length+3}">На этом курсе учебных групп пока нет.</td></tr>`}</tbody></table>`;
 }
@@ -686,7 +686,7 @@ let tour = [];
 const tourByRole = {
   "Преподаватель кафедры ФВ":[
     {view:'teacherResults',target:'#teacherResultsTable',title:'Сводные данные',text:'Откройте факультет из списка. В сводке можно выбрать курс и перейти к учебным группам и карточкам студентов.'},
-    {view:'attendance',target:'#attendanceSetup',title:'Журнал посещаемости',text:'Выберите учебную дисциплину или спортивную деятельность, затем занятие и отметьте студентов. Для сборной и секции выберите «Тренировка».'},
+    {view:'attendance',target:'#attendanceSetup',title:'Журнал посещаемости',text:'Выберите дисциплину и занятие или спортивную деятельность и вид спорта, затем отметьте студентов.'},
     {view:'physical',target:'.physical-setup',title:'Физическая подготовленность',text:'Выберите студента, упражнение, дату и внесите результат. Оценка появится после загрузки нормативной таблицы.'}
   ],
   "Сотрудник ССК «Армада»":[{view:'roleHome',target:'#roleHomeActions',title:'Ввод спортивных данных',text:'Раскройте «Ввод данных» и выберите нужную категорию. Форма откроется сразу.'},{view:'armadaResults',target:'#armadaSummary',title:'Результаты по группам',text:'Нажмите «Подробнее» в строке группы, чтобы увидеть студентов и открыть их карточки.'}],
@@ -759,8 +759,16 @@ document.addEventListener('click', async event => {
     if (closeButton.dataset.close==='achievementModal' && $('#achievements').classList.contains('achievement-entry')) go('roleHome');
   }
   if (attendanceButton) {
-    const student=students.find(item=>item.id===Number(attendanceButton.parentElement.dataset.id));
-    if (student) { student.present=attendanceButton.dataset.set==='true'; render(); }
+    const toggle=attendanceButton.parentElement;
+    const student=attendanceRoster.find(item=>item.id===Number(toggle.dataset.id));
+    if (attendanceReady && student && !$('#saveAttendance').hasAttribute('aria-busy')) {
+      student.present=attendanceButton.dataset.set==='true';
+      for (const button of toggle.children) {
+        button.classList.toggle('on',student.present && button.dataset.set==='true');
+        button.classList.toggle('off',!student.present && button.dataset.set==='false');
+        button.setAttribute('aria-pressed',String(student.present===(button.dataset.set==='true')));
+      }
+    }
   }
   if (roleChoice) {
     try { await api('/api/demo-role','POST',{role:roleChoice.dataset.role}); location.reload(); }
@@ -776,34 +784,104 @@ document.addEventListener('click', async event => {
 $('#studentSearch').addEventListener('input',applyStudentSearch);
 $('#roleButton').onclick=()=>{const menu=$('#roleMenu');menu.hidden=!menu.hidden;$('#roleButton').setAttribute('aria-expanded',String(!menu.hidden));};
 $('#disciplineSelect').addEventListener('change',()=>$('#confirmDiscipline').disabled=!$('#disciplineSelect').value);
-$('#confirmDiscipline').onclick=async()=>{
-  const discipline=$('#disciplineSelect').value;
-  if(!discipline)return toast('Выберите учебную дисциплину или спортивную деятельность.');
-  activeDiscipline=discipline;
-  const types=sportsAttendance.includes(discipline)?['Тренировка']:discipline==='Элективная физическая культура и спорт'?['Общая физическая подготовка','Плавание','Единоборства','Фитнес (акробатика и т.п.)','Зачет']:['Лекция 1','Лекция 2','Лекция 3','Лекция 4','Лекция 5','Практическое занятие','Зачет','Зачет с оценкой'];
-  $('#lessonActivityLabel').textContent=discipline==='Элективная физическая культура и спорт'?'Практическое занятие':'Занятие';
-  $('#lessonTopic').innerHTML='<option value="">Выберите '+(discipline==='Элективная физическая культура и спорт'?'тему':'занятие')+'</option>'+types.map(value=>`<option>${escapeHtml(value)}</option>`).join('');
-  $('#activeDisciplineLabel').textContent=discipline;
-  $('#attendanceSubtitle').innerHTML=`Группа <span data-group-label>${escapeHtml(window.groupDisplayName?.(activeGroup) || activeGroup)}</span> · ${escapeHtml(discipline)}`;
-  $('#attendanceSetup').hidden=true;
-  $('#attendanceJournal').hidden=false;
-  $('#saveAttendance').hidden=false;
-  $('#lessonTopic').value='';
-  activeLessonType='';
-  $('#saveAttendance').disabled=true;
-  $('#attendanceGradeHeading').hidden=true;
-  await load().catch(()=>toast('Не удалось загрузить журнал за выбранную дату.'));
-  toast('Журнал открыт для отметки посещаемости.');
+function renderAttendance(message = '') {
+  const sports = sportsAttendance.includes(activeDiscipline);
+  $('#attendanceGroupHeading').hidden = !sports;
+  $('#attendanceStudentCount').textContent = attendanceRoster.length;
+  $('#attendanceBody').innerHTML = attendanceRoster.map((student,index) => `<tr>
+    <td>${index+1}</td><td><b>${escapeHtml(student.name)}</b></td>
+    ${sports?`<td>${escapeHtml(student.group_name)}</td>`:''}
+    <td><div class="attendance-toggle" data-id="${student.id}">
+      <button class="${student.present?'on':''}" data-set="true" aria-pressed="${student.present}" ${attendanceReady?'':'disabled'}>Присутствовал</button>
+      <button class="${student.present?'':'off'}" data-set="false" aria-pressed="${!student.present}" ${attendanceReady?'':'disabled'}>Отсутствовал</button>
+    </div></td><td><button class="detail-button" data-student="${student.id}" aria-label="Подробнее: ${escapeHtml(student.name)}">Подробнее</button></td></tr>`
+  ).join('') || `<tr><td colspan="${sports?5:4}" class="empty-state">${escapeHtml(message || 'В списке пока нет студентов.')}</td></tr>`;
+}
+function updateAttendanceSave() {
+  const button = $('#saveAttendance');
+  button.disabled = !attendanceReady || !attendanceRoster.length || button.hasAttribute('aria-busy');
+}
+async function loadAttendance() {
+  const request = ++attendanceRequest;
+  const sports = sportsAttendance.includes(activeDiscipline);
+  const electives = activeDiscipline === 'Элективная физическая культура и спорт';
+  const date = $('#lessonDate').value;
+  const dateQuery = date || todayLocal();
+  const topic = $('#lessonTopic');
+  attendanceReady = false;
+  attendanceRoster = [];
+  updateAttendanceSave();
+  renderAttendance('Загружаем список…');
+  try {
+    if (sports) {
+      const query = new URLSearchParams({discipline:activeDiscipline,sport:activeLessonType,date:dateQuery});
+      const data = await api(`/api/sports-attendance?${query}`);
+      if (request !== attendanceRequest) return;
+      topic.replaceChildren(new Option('Выберите вид спорта',''), ...data.sports.map(name=>new Option(name,name)));
+      topic.value = data.sports.includes(activeLessonType) ? activeLessonType : '';
+      activeLessonType = topic.value;
+      attendanceRoster = data.students;
+      attendanceReady = Boolean(activeLessonType && date);
+      renderAttendance(data.sports.length ? 'Выберите вид спорта.' : 'Утверждённых записей о составе пока нет.');
+    } else {
+      const query = new URLSearchParams({group:activeGroup,date:dateQuery,discipline:activeDiscipline,lesson_type:activeLessonType});
+      const [data,options] = await Promise.all([
+        api(`/api/bootstrap?${query}`),
+        topic.options.length <= 1 ? api('/api/attendance-options') : null
+      ]);
+      if (request !== attendanceRequest) return;
+      if (options) {
+        const types = electives ? options.elective_activities : options.lesson_types;
+        topic.replaceChildren(new Option(electives?'Выберите тему':'Выберите занятие',''), ...types.map(name=>new Option(name,name)));
+      }
+      const marked = new Map(data.attendance_records.map(row => [Number(row.student_id),row]));
+      attendanceRoster = data.students.map(student=>({...student,present:Number(marked.get(Number(student.id))?.present)===1}));
+      attendanceReady = Boolean(activeLessonType && date);
+      renderAttendance();
+    }
+  } catch (error) {
+    if (request === attendanceRequest) renderAttendance(error.message);
+  } finally {
+    if (request === attendanceRequest) updateAttendanceSave();
+  }
+}
+$('#confirmDiscipline').onclick=()=>{
+  activeDiscipline = $('#disciplineSelect').value;
+  if (!activeDiscipline) return;
+  const sports = sportsAttendance.includes(activeDiscipline);
+  const electives = activeDiscipline === 'Элективная физическая культура и спорт';
+  $('#groupPickerRow').hidden = sports;
+  $('#lessonActivityLabel').textContent = sports ? 'Вид спорта' : electives ? 'Практическое занятие' : 'Занятие';
+  $('#lessonTopic').replaceChildren(new Option(sports?'Выберите вид спорта':electives?'Выберите тему':'Выберите занятие',''));
+  $('#activeDisciplineLabel').textContent = activeDiscipline;
+  $('#attendanceSubtitle').innerHTML = sports ? 'Состав по всем учебным группам' :
+    `Группа <span data-group-label>${escapeHtml(window.groupDisplayName?.(activeGroup) || activeGroup)}</span>`;
+  $('#attendanceSetup').hidden = true;
+  $('#attendanceJournal').hidden = false;
+  $('#saveAttendance').hidden = false;
+  loadAttendance();
 };
 $('#changeDiscipline').onclick=resetAttendanceFlow;
-$('#lessonTopic').addEventListener('change',async()=>{activeLessonType=$('#lessonTopic').value;$('#saveAttendance').disabled=!activeLessonType;const graded=activeLessonType==='Зачет с оценкой';$('#attendanceGradeHeading').hidden=!graded;$('#attendanceStatusHeading').hidden=graded;if(graded)students.forEach(student=>student.present=true);await load().catch(error=>toast(error.message));});
-$('#lessonDate').addEventListener('change',()=>load().catch(()=>toast('Не удалось загрузить журнал за выбранную дату.')));
+$('#lessonTopic').onchange=()=>{
+  activeLessonType = $('#lessonTopic').value;
+  loadAttendance();
+};
+$('#lessonDate').onchange=()=>{ if (activeDiscipline) loadAttendance(); };
 $('#saveAttendance').onclick=async()=>{
-  if(!activeDiscipline)return toast('Выберите учебную дисциплину или спортивную деятельность.');
-  if(!activeLessonType)return toast('Сначала выберите занятие.');
-  if(activeLessonType==='Зачет с оценкой'&&students.some(student=>!student.grade))return toast('Выберите оценку для каждого студента.');
-  try { await api('/api/attendance','POST',{lesson_date:$('#lessonDate').value,discipline:activeDiscipline,lesson_type:activeLessonType,items:students.map(student=>({id:student.id,present:!!student.present,grade:student.grade||''}))}); await load(); toast('Отметки и результаты сохранены.'); }
-  catch(error) { toast(error.message); }
+  const button = $('#saveAttendance');
+  if (!attendanceReady) return;
+  try {
+    await runFormAction(button, async()=>{
+      await api('/api/attendance','POST',{lesson_date:$('#lessonDate').value,discipline:activeDiscipline,
+        lesson_type:activeLessonType,items:attendanceRoster.map(({id,present})=>({id,present}))});
+      toast('Отметки сохранены.');
+      load().catch(error=>toast(error.message));
+    });
+  } catch (error) {
+    toast(error.message);
+  } finally {
+    updateAttendanceSave();
+  }
 };
 $('#physicalDate').value=todayLocal();
 $('#lessonDate').value=todayLocal();
@@ -920,12 +998,8 @@ $('#saveGroupOrganizer').onclick=async()=>{try{await api('/api/group-organizer',
   $('#guideStart').onclick=()=>{tour=tourByRole[selectedRole]||defaultTour;step=0;updateTour();};
 $('#tourNext').onclick=()=>{step===tour.length-1?closeGuide():(step++,updateTour());};
 $('#tourSkip').onclick=$('#closeTour').onclick=closeGuide;
-addEventListener('change',event=>{
-  const grade=event.target.closest('[data-grade-student]');
-  if(grade){const student=students.find(item=>item.id===Number(grade.dataset.gradeStudent));if(student)student.grade=grade.value;}
-});
 addEventListener('resize',()=>!$('#tourMask').hidden&&placeTourSpotlight());
-for (const id of ['saveAchievement','saveAchievementEdit','saveStudent','saveStudentEdit','savePhysical','saveAttendance','saveGroupOrganizer']) {
+for (const id of ['saveAchievement','saveAchievementEdit','saveStudent','saveStudentEdit','savePhysical','saveGroupOrganizer']) {
   const button = $('#'+id), action = button.onclick;
   button.onclick = event => runFormAction(button, () => action(event)).catch(error => toast(error.message));
 }

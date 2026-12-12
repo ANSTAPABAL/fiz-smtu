@@ -226,3 +226,35 @@ class StudentWorkflowTest(unittest.TestCase):
             self.assertEqual(members[profile["name"]]["health_approved"], 1)
             self.assertEqual(members["Студент из ИСУ"]["health_approved"], 0)
             self.assertEqual(members["Студент из ИСУ"]["elective_approved"], 0)
+
+            choices, _ = request("/api/attendance-options", cookie=teacher)
+            self.assertIn("Семинар", choices["lesson_types"])
+            self.assertFalse(any("Зачет" in name for name in choices["lesson_types"] + choices["elective_activities"]))
+            request("/api/attendance", data={"discipline":server.FITNESS_DISCIPLINES[0],
+                "lesson_type":"Семинар","lesson_date":"2026-11-25","items":[{"id":student_id,"present":True}]}, cookie=teacher)
+
+            second_id = server.rows("SELECT id FROM students WHERE group_code='second'")[0]["id"]
+            nonmember_id = server.rows("SELECT id FROM students WHERE name='Студент из ИСУ'")[0]["id"]
+            request("/api/achievements", 201, {"category":"Сборная команда","team_name":"Сборная",
+                "student_id":second_id,"status":"Включен","semester":2,"semester_hours":12}, armada)
+            award(category="Сборная команда",team_name="Волейбол",status="На проверке",semester=2,semester_hours=12)
+            award(category="Спортивная секция",sport_type="Баскетбол",status="Исключен",semester=2,semester_hours=12)
+            for discipline,sport in zip(server.SPORT_DISCIPLINES,("Сборная","Плавание")):
+                journal_url = "/api/sports-attendance?" + urlencode({"discipline":discipline,"date":"2026-11-25"})
+                request(journal_url, 403, cookie=student)
+                options, _ = request(journal_url, cookie=teacher)
+                self.assertEqual(options, {"sports":[sport],"students":[]})
+                roster_url = journal_url + "&" + urlencode({"sport":sport})
+                roster, _ = request(roster_url, cookie=teacher)
+                expected_groups = {"Демо-01","Демо-02"} if sport == "Сборная" else {"Демо-01"}
+                self.assertEqual({row["group_name"] for row in roster["students"]}, expected_groups)
+                self.assertEqual(len(roster["students"]), len(expected_groups))
+                self.assertFalse(any(row["present"] for row in roster["students"]))
+                marks = {"discipline":discipline,"lesson_type":sport,"lesson_date":"2026-11-25",
+                         "items":[{"id":student_id,"present":True}]}
+                request("/api/attendance", 400, dict(marks,items=[*marks["items"],{"id":nonmember_id,"present":True}]), teacher)
+                unchanged, _ = request(roster_url, cookie=teacher)
+                self.assertEqual(unchanged, roster)
+                request("/api/attendance", data=marks, cookie=teacher)
+                saved, _ = request(roster_url, cookie=teacher)
+                self.assertEqual([row["id"] for row in saved["students"] if row["present"]], [student_id])

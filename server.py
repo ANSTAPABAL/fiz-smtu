@@ -48,9 +48,8 @@ ROLE_ACCOUNTS = {
 ROLES = ("Преподаватель кафедры ФВ", "Сотрудник ССК «Армада»", "Студент", "Ответственный исполнитель кафедры ФВ")
 FITNESS_DISCIPLINES = ("Физическая культура и спорт", "Элективная физическая культура и спорт")
 SPORT_DISCIPLINES = ("Сборная команда", "Спортивная секция")
-SPORT_LESSON_TYPES = ("Тренировка",)
-FITNESS_ACTIVITIES = ("Общая физическая подготовка", "Плавание", "Единоборства", "Фитнес (акробатика и т.п.)", "Зачет")
-LESSON_TYPES = ("Лекция 1", "Лекция 2", "Лекция 3", "Лекция 4", "Лекция 5", "Практическое занятие", "Зачет", "Зачет с оценкой")
+FITNESS_ACTIVITIES = ("Общая физическая подготовка", "Плавание", "Единоборства", "Фитнес (акробатика и т.п.)")
+LESSON_TYPES = ("Лекция 1", "Лекция 2", "Лекция 3", "Лекция 4", "Лекция 5", "Семинар", "Практическое занятие")
 ACHIEVEMENT_CATEGORIES = ["Спортивное звание (разряд)", "ВФСК «ГТО»", "Сборная команда", "Спортивная секция", "Спортивное мероприятие"]
 PHYSICAL_CATEGORIES = ("Сила", "Быстрота", "Выносливость", "Гибкость", "Прикладной навык")
 if APP_ENV == "production" and (not DATABASE_URL or not APP_PASSWORD or not os.environ.get("SESSION_SECRET")):
@@ -406,6 +405,18 @@ ARMADA_RECORD = """(a.source='armada' OR (a.source IS NULL
     AND a.category <> 'Спортивное достижение'))"""
 ARMADA_ACTIVE = ARMADA_RECORD + " AND COALESCE(a.status,'') NOT IN ('На проверке','Не действует','Исключен','Отклонено')"
 
+def sports_roster(discipline):
+    category = "a.category IN ('Сборная команда','Сборная команда (секция)')" if discipline == SPORT_DISCIPLINES[0] else "a.category='Спортивная секция'"
+    name = "COALESCE(NULLIF(TRIM(a.team_name),''),TRIM(a.sport_type))" if discipline == SPORT_DISCIPLINES[0] else "TRIM(a.sport_type)"
+    return rows(f"""
+        SELECT DISTINCT s.id,s.name,COALESCE(g.display_code,s.group_code) AS group_name,{name} AS sport
+        FROM achievements a JOIN students s ON s.id=a.student_id
+        LEFT JOIN academic_groups g ON g.group_code=s.group_code
+        WHERE {category} AND {ARMADA_RECORD} AND a.status IN ('Включен','Включён','Действующий','Подтверждено')
+          AND NULLIF({name},'') IS NOT NULL
+        ORDER BY s.name,s.id
+    """)
+
 TEACHER_FACULTY = "COALESCE(NULLIF(TRIM(g.faculty),''),NULLIF(TRIM(s.faculty),''),'Факультет не указан')"
 TEACHER_ROSTER = "FROM students s LEFT JOIN academic_groups g ON g.group_code=s.group_code"
 TEACHER_METRICS = (
@@ -750,7 +761,25 @@ class App(SimpleHTTPRequestHandler):
                 FROM roster GROUP BY group_code,group_name ORDER BY group_name,group_code
             """)}); return
         if path == "/api/attendance-options":
-            self.send_json({"disciplines":FITNESS_DISCIPLINES+SPORT_DISCIPLINES,"lesson_types":LESSON_TYPES,"elective_activities":FITNESS_ACTIVITIES,"sport_activities":SPORT_LESSON_TYPES}); return
+            self.send_json({"disciplines":FITNESS_DISCIPLINES+SPORT_DISCIPLINES,"lesson_types":LESSON_TYPES,"elective_activities":FITNESS_ACTIVITIES}); return
+        if path == "/api/sports-attendance":
+            if self.role_required("Преподаватель кафедры ФВ"): return
+            discipline = query.get("discipline", [""])[0]
+            sport = query.get("sport", [""])[0]
+            if discipline not in SPORT_DISCIPLINES:
+                self.send_json({"error":"Выберите сборную команду или спортивную секцию."},400); return
+            try:
+                lesson_date = date.fromisoformat(query.get("date", [date.today().isoformat()])[0])
+            except ValueError:
+                self.send_json({"error":"Укажите дату занятия."},400); return
+            roster = sports_roster(discipline)
+            members = [member for member in roster if member["sport"] == sport]
+            marks = {item["student_id"]:bool(item["present"]) for item in rows(
+                "SELECT student_id,present FROM attendance_log WHERE lesson_date=? AND discipline=? AND lesson_type=?",
+                (lesson_date.isoformat(),discipline,sport))} if members else {}
+            for member in members:
+                member["present"] = marks.get(member["id"],False)
+            self.send_json({"sports":sorted({member["sport"] for member in roster}),"students":members}); return
         if path == "/api/consolidated":
             if self.role_required("Преподаватель кафедры ФВ","Сотрудник ССК «Армада»","Ответственный исполнитель кафедры ФВ"): return
             course_rows=rows("SELECT s.id,COALESCE(g.faculty,s.faculty) AS faculty,COALESCE(g.course,s.course) AS course,s.health,s.theory,s.practice FROM students s LEFT JOIN academic_groups g ON g.group_code=s.group_code")
@@ -1117,12 +1146,17 @@ class App(SimpleHTTPRequestHandler):
             if path=="/api/attendance":
                 if self.role_required("Преподаватель кафедры ФВ"): return
                 discipline=data.get("discipline"); lesson_type=data.get("lesson_type")
-                if discipline in SPORT_DISCIPLINES:
-                    allowed = SPORT_LESSON_TYPES
+                items = data.get("items",[])
+                if discipline in SPORT_DISCIPLINES and lesson_type != "Тренировка":
+                    eligible = {member["id"] for member in sports_roster(discipline) if member["sport"] == lesson_type}
+                    if not eligible or any(item["id"] not in eligible for item in items):
+                        raise ValueError("Состав изменился. Откройте вид спорта заново и проверьте список студентов.")
                 else:
-                    allowed = {FITNESS_DISCIPLINES[0]:LESSON_TYPES,FITNESS_DISCIPLINES[1]:FITNESS_ACTIVITIES}.get(discipline, ())
-                if lesson_type not in allowed: raise ValueError("Выберите занятие для указанной дисциплины.")
-                for item in data.get("items",[]): con.execute("INSERT INTO attendance_log(student_id,lesson_date,topic,discipline,lesson_type,grade,present) VALUES(?,?,?,?,?,?,?) ON CONFLICT(student_id,lesson_date,discipline,lesson_type) DO UPDATE SET topic=excluded.topic,grade=excluded.grade,present=excluded.present",(item["id"],data.get("lesson_date"),lesson_type,discipline,lesson_type,item.get("grade"),bool(item["present"])))
+                    # Preserve requests from older journal clients.
+                    allowed = {FITNESS_DISCIPLINES[0]:LESSON_TYPES+("Зачет","Зачет с оценкой"),
+                               FITNESS_DISCIPLINES[1]:FITNESS_ACTIVITIES+("Зачет",)}.get(discipline, ("Тренировка",) if discipline in SPORT_DISCIPLINES else ())
+                    if lesson_type not in allowed: raise ValueError("Выберите занятие для указанной дисциплины.")
+                for item in items: con.execute("INSERT INTO attendance_log(student_id,lesson_date,topic,discipline,lesson_type,grade,present) VALUES(?,?,?,?,?,?,?) ON CONFLICT(student_id,lesson_date,discipline,lesson_type) DO UPDATE SET topic=excluded.topic,grade=excluded.grade,present=excluded.present",(item["id"],data.get("lesson_date"),lesson_type,discipline,lesson_type,item.get("grade"),bool(item["present"])))
                 con.commit(); self.send_json({"ok":True}); return
             if path=="/api/physical-tests":
                 if self.role_required("Преподаватель кафедры ФВ"): return

@@ -6,7 +6,7 @@
   <meta name="description" content="Учет физической культуры и спорта студентов СПбГМТУ" />
   <title>ФКиС - СПбГМТУ</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-  <link rel="stylesheet" href="styles.css?v=armada-card" />
+  <link rel="stylesheet" href="styles.css?v=attendance-rosters" />
 </head>
 <body>
   <header class="topbar">
@@ -52,7 +52,18 @@
         <div class="breadcrumbs">Главная <span>/</span> Посещаемость</div>
         <div class="page-heading"><div><h1>Журнал посещаемости</h1><p id="attendanceSubtitle">Группа <span data-group-label>0905</span> · выберите учебную дисциплину или спортивную деятельность</p></div><div class="heading-actions"><button class="primary-button" id="saveAttendance" hidden>Сохранить отметки</button></div></div>
         <article class="panel attendance-setup" id="attendanceSetup"><div><p class="eyebrow">Новая отметка</p><h2>Выберите учебную дисциплину или спортивную деятельность</h2><p>Подтвердите выбор, чтобы открыть журнал и отметить присутствующих.</p><label>Учебная дисциплина / спортивная деятельность<select id="disciplineSelect"><option value="">Выберите учебную дисциплину или спортивную деятельность</option><option>Физическая культура и спорт</option><option>Элективная физическая культура и спорт</option><option>Сборная команда</option><option>Спортивная секция</option></select></label></div><button class="primary-button" id="confirmDiscipline" disabled>Продолжить <span>→</span></button></article>
-        <article class="panel journal" id="attendanceJournal" hidden><div class="journal-info"><label>Дата занятия <input id="lessonDate" type="date" /></label><div class="active-discipline"><span>Учебная дисциплина / спортивная деятельность</span><b id="activeDisciplineLabel"></b></div><label><span id="lessonActivityLabel">Занятие</span><select id="lessonTopic"><option value="">Выберите занятие</option></select></label><span><b id="attendanceStudentCount">—</b> студентов</span><button class="link-button" id="changeDiscipline">Сменить дисциплину или деятельность</button></div><div class="table-wrap"><table><thead><tr><th>№</th><th>Студент</th><th>Группа здоровья</th><th id="attendanceStatusHeading">Статус</th><th id="attendanceGradeHeading" hidden>Оценка</th></tr></thead><tbody id="attendanceBody"></tbody></table></div></article>
+        <article class="panel journal" id="attendanceJournal" hidden>
+          <div class="journal-info">
+            <label>Дата занятия <input id="lessonDate" type="date" required /></label>
+            <div class="active-discipline"><span>Учебная дисциплина / спортивная деятельность</span><b id="activeDisciplineLabel"></b></div>
+            <label><span id="lessonActivityLabel">Занятие</span><select id="lessonTopic"><option value="">Выберите занятие</option></select></label>
+            <span><b id="attendanceStudentCount">—</b> студентов</span>
+            <button class="link-button" id="changeDiscipline">Сменить дисциплину или деятельность</button>
+          </div>
+          <div class="table-wrap" tabindex="0" role="region" aria-label="Список студентов для отметки посещаемости">
+            <table><thead><tr><th scope="col">№</th><th scope="col">ФИО</th><th scope="col" id="attendanceGroupHeading" hidden>Учебная группа</th><th scope="col">Статус</th><th scope="col">Карточка студента</th></tr></thead><tbody id="attendanceBody"></tbody></table>
+          </div>
+        </article>
       </section>
 
       <section id="physical" class="view">
@@ -136,7 +147,7 @@
   <div class="tour-mask" id="tourMask" hidden aria-live="polite"><div class="tour-spotlight" id="tourSpotlight"></div><div class="tour-card"><span class="tour-count" id="tourCount">1 из 4</span><button class="close-modal" id="closeTour" aria-label="Закрыть обучение">×</button><h2 id="tourTitle"></h2><p id="tourText"></p><div class="tour-actions"><button class="link-button" id="tourSkip">Пропустить</button><button class="primary-button" id="tourNext">Далее</button></div></div></div>
   <div class="toast" id="toast" role="status"></div>
   <script src="form-actions.js?v=20261012"></script>
-  <script src="app.js?v=teacher-courses"></script>
+  <script src="app.js?v=attendance-rosters"></script>
   <script src="group-picker.js?v=20261010-workspace"></script>
   <script src="achievement-filters.js?v=20260923-categories"></script>
 </body>
