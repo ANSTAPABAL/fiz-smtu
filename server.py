@@ -1306,6 +1306,11 @@ class App(SimpleHTTPRequestHandler):
                 ):
                     raise ValueError("Проверьте соответствие разрешённых испытаний медицинской группе и профилю нормативов.")
                 settings = {key:data.get(key) is True for key in ("medical_clearance","safety_briefed","gto_exempt")}
+                gto_grade = data.get("gto_credit_grade")
+                if gto_grade is not None and (not settings["gto_exempt"] or
+                   type(gto_grade) is not int or gto_grade not in fitness.GRADE_NAMES):
+                    raise ValueError("Оценка за зачёт при освобождении доступна после подтверждения ГТО.")
+                settings["gto_credit_grade"] = gto_grade
                 settings.update(norm_profile=profile,theory_grade=theory,allowed_tests=list(dict.fromkeys(allowed)))
                 con.execute("""INSERT INTO fitness_assessments(student_id,settings) VALUES(?,?)
                     ON CONFLICT(student_id) DO UPDATE SET settings=excluded.settings""",

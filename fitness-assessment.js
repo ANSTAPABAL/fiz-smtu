@@ -126,13 +126,17 @@ function openAssessment(studentId) {
   const student = fitnessData.students.find(row=>row.id===studentId);
   fitnessSelection = {group:fitnessData.group,studentId};
   $('#assessmentName').textContent = student.name;
-  $('#assessmentTheory').replaceChildren(new Option('Не выставлена',''),...Object.entries(fitnessData.grades)
-    .map(([value,label])=>new Option(`${value} · ${label}`,value)));
+  for (const id of ['#assessmentTheory','#assessmentGtoGrade']) {
+    $(id).replaceChildren(new Option('Не выставлена',''),...Object.entries(fitnessData.grades)
+      .map(([value,label])=>new Option(`${value} · ${label}`,value)));
+  }
   $('#assessmentTheory').value = student.theory_grade ?? '';
   $('#assessmentProfile').value = student.norm_profile || '';
   $('#assessmentSafety').checked = Boolean(student.safety_briefed);
   $('#assessmentClearance').checked = Boolean(student.medical_clearance);
   $('#assessmentGto').checked = Boolean(student.gto_exempt);
+  $('#assessmentGtoGrade').value = student.gto_credit_grade ?? '';
+  $('#assessmentGtoGradeField').hidden = !student.gto_exempt;
   populateAllowedTests(student,student.allowed_tests || []);
   $('#assessmentDialog').showModal();
 }
@@ -160,6 +164,9 @@ function bindFitnessForm(form, button, action) {
   };
 }
 document.addEventListener('DOMContentLoaded',()=>{
+  $('#assessmentGto').onchange = event=>{
+    $('#assessmentGtoGradeField').hidden = !event.target.checked;
+  };
   $('#assessmentProfile').onchange = ()=>{
     const student = fitnessData.students.find(row=>row.id===fitnessSelection.studentId);
     const checked = [...$('#assessmentAllowed').querySelectorAll('input:checked')].map(input=>input.value);
@@ -176,10 +183,13 @@ document.addEventListener('DOMContentLoaded',()=>{
   }));
   bindFitnessForm('#assessmentForm','#saveAssessment',async()=>{
     const theory = $('#assessmentTheory').value;
+    const gto = $('#assessmentGto').checked;
+    const gtoGrade = $('#assessmentGtoGrade').value;
     await api('/api/fitness-assessment','POST',{group:fitnessSelection.group,student_id:fitnessSelection.studentId,
       theory_grade:theory ? Number(theory) : null,norm_profile:$('#assessmentProfile').value,
       safety_briefed:$('#assessmentSafety').checked,medical_clearance:$('#assessmentClearance').checked,
-      gto_exempt:$('#assessmentGto').checked,allowed_tests:[...new FormData($('#assessmentForm')).getAll('allowed')]});
+      gto_exempt:gto,gto_credit_grade:gto && gtoGrade ? Number(gtoGrade) : null,
+      allowed_tests:[...new FormData($('#assessmentForm')).getAll('allowed')]});
     $('#assessmentDialog').close();
   });
 });

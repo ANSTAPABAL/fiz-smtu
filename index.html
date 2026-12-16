@@ -113,6 +113,9 @@
             <label class="inline-check"><input id="assessmentSafety" type="checkbox"> Инструктаж по технике безопасности пройден</label>
             <label class="inline-check"><input id="assessmentClearance" type="checkbox"> Меддопуск к занятиям и испытаниям подтверждён</label>
             <label class="inline-check"><input id="assessmentGto" type="checkbox"> Нормативы ГТО сданы в период обучения по возрастной ступени</label>
+            <div id="assessmentGtoGradeField" hidden>
+              <label>Оценка за зачёт при освобождении по ГТО <select id="assessmentGtoGrade"></select></label>
+            </div>
             <fieldset id="assessmentAllowed" hidden><legend>Разрешённые испытания для ПМГ и СМГ</legend><div></div></fieldset>
             <div class="modal-actions"><button type="button" class="secondary-button" data-dismiss-dialog>Отмена</button><button type="submit" class="primary-button" id="saveAssessment">Сохранить</button></div>
           </form>
@@ -192,7 +195,7 @@
   <div class="tour-mask" id="tourMask" hidden aria-live="polite"><div class="tour-spotlight" id="tourSpotlight"></div><div class="tour-card"><span class="tour-count" id="tourCount">1 из 4</span><button class="close-modal" id="closeTour" aria-label="Закрыть обучение">×</button><h2 id="tourTitle"></h2><p id="tourText"></p><div class="tour-actions"><button class="link-button" id="tourSkip">Пропустить</button><button class="primary-button" id="tourNext">Далее</button></div></div></div>
   <div class="toast" id="toast" role="status"></div>
   <script src="form-actions.js?v=20261012"></script>
-  <script src="fitness-assessment.js?v=fitness-fos"></script>
+  <script src="fitness-assessment.js?v=gto-credit"></script>
   <script src="app.js?v=fitness-fos"></script>
   <script src="group-picker.js?v=20261010-workspace"></script>
   <script src="achievement-filters.js?v=20260923-categories"></script>

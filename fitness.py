@@ -158,7 +158,11 @@ def assess(student, settings, period, marks, tests):
     elif present * 5 < planned * 4:
         credit_status = "Посещаемость ниже 80%"
     elif settings.get("gto_exempt"):
-        credit_status = "ГТО: требуется решение преподавателя"
+        if theory is None:
+            credit_status = "ГТО: ожидается оценка ТиМФКиС"
+        else:
+            credit = settings.get("gto_credit_grade")
+            credit_status = GRADE_NAMES.get(credit, "ГТО: требуется решение преподавателя")
     elif theory is None or physical is None:
         credit_status = "Ожидаются оценки"
     else:
