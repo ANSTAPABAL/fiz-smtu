@@ -100,7 +100,7 @@ function updateGroupLabels() {
 window.updateGroupLabels = updateGroupLabels;
 const workspaceSections = {
     "Преподаватель кафедры ФВ":[[
-      ['attendance','Посещаемость занятий'], ['physical','Физическая подготовленность']
+      ['attendance','Посещаемость занятий'], ['physical','Физическая подготовленность'], ['attestation','Аттестация студента']
     ],[['teacherResults','Сводные данные учебной (спортивной) деятельности']]],
     "Сотрудник ССК «Армада»":[[
       ['achievements','Спортивный разряд (звание)','rank'], ['achievements','ВФСК «ГТО»','gto'],
@@ -146,7 +146,6 @@ function render() {
   $('#attentionList').innerHTML = students.filter(student => Number(student.attendance) > 0 && Number(student.attendance) < 70).map(student => `<div class="attention-row"><span class="avatar">${escapeHtml(initials(student.name))}</span><div><b>${escapeHtml(shortName(student.name))}</b><small>${escapeHtml(window.groupDisplayName?.(activeGroup) || activeGroup)}</small></div><span class="attendance-score">${student.attendance}%</span></div>`).join('') || '<p class="empty-state">Нет студентов с посещаемостью ниже 70%.</p>';
   const studentOptions = students.map(student => `<option value="${student.id}" data-birth="${escapeHtml(student.birth_date||'')}">${escapeHtml(student.name)}</option>`).join('');
   $('#achievementStudent').innerHTML = studentOptions;
-  $('#physicalStudent').innerHTML = studentOptions;
   $('#studentListSummary').textContent = `${students.length} студентов · список из ИСУ`;
   $('#filterAll').textContent = `Все · ${students.length}`;
   $('#filterCredit').textContent = `Зачет · ${students.filter(s => s.practice === 'зачет').length}`;
@@ -157,7 +156,10 @@ function render() {
   applyStudentFilter();
 }
 function renderGroupRoster() {
+  const assessment = fitnessData?.group === activeGroup ? fitnessData : null;
   $('#groupRosterBody').innerHTML=students.map((student,index)=>{
+    const assessed = assessment?.students.find(row=>row.id===student.id);
+    const training = assessment?.sport_attendance.filter(row=>row.student_id===student.id) || [];
     const records=achievements.filter(item=>Number(item.student_id)===Number(student.id));
     const active=records.filter(item=>!['исключен','не действует'].includes(String(item.status).toLowerCase()));
     const teams=active.filter(item=>categoryKey(item.category)==='team').map(item=>item.team_name||item.details).filter(Boolean);
@@ -166,12 +168,12 @@ function renderGroupRoster() {
     const events=records.filter(item=>categoryKey(item.category)==='event');
     const achievement=events.map(item=>[item.details,item.event_result||item.participant_role].filter(Boolean).join(': ')).filter(Boolean);
     const initialsName=student.name.split(/\s+/).map((part,i)=>i?`${part[0]}.`:part).join(' ');
-    return `<tr><td>${index+1}</td><td><button class="detail-button" data-student="${student.id}">${escapeHtml(initialsName)}</button></td><td>${escapeHtml(student.health||'не указана')}</td><td>${escapeHtml(student.theory||'не указано')}</td><td>${escapeHtml(student.practice||'не указано')}</td><td>не указано</td><td>${escapeHtml(teams.join(', ')||'—')}</td><td>${escapeHtml(gto.join(', ')||'—')}</td><td>${escapeHtml(ranks.join(', ')||'—')}</td><td>${escapeHtml(achievement.join('; ')||'—')}</td><td>${events.filter(item=>item.participant_role==='Участник').length}</td><td>${events.filter(item=>item.participant_role==='Волонтер').length}</td><td><button class="detail-button" data-student="${student.id}" aria-label="Подробнее о студенте ${escapeHtml(student.name)}">Подробнее</button></td></tr>`;
-  }).join('')||'<tr><td colspan="13" class="empty-state">Список группы пуст.</td></tr>';
+    return `<tr><td>${index+1}</td><td><button class="detail-button" data-student="${student.id}">${escapeHtml(initialsName)}</button></td><td>${escapeHtml(student.health||'не указана')}</td><td>${escapeHtml(assessed?.theory_grade ? fitnessGrade(assessed.theory_grade) : student.theory||'не указано')}</td><td>${escapeHtml(student.practice||'не указано')}</td><td>${escapeHtml(assessed?.credit_grade ? fitnessGrade(assessed.credit_grade) : '—')}</td><td>${escapeHtml(teams.join(', ')||'—')}</td><td>${escapeHtml(trainingAttendance(training,'Сборная команда'))}</td><td>${escapeHtml(trainingAttendance(training,'Спортивная секция'))}</td><td>${escapeHtml(gto.join(', ')||'—')}</td><td>${escapeHtml(ranks.join(', ')||'—')}</td><td>${escapeHtml(achievement.join('; ')||'—')}</td><td>${events.filter(item=>item.participant_role==='Участник').length}</td><td>${events.filter(item=>item.participant_role==='Волонтер').length}</td><td><button class="detail-button" data-student="${student.id}" aria-label="Подробнее о студенте ${escapeHtml(student.name)}">Подробнее</button></td></tr>`;
+  }).join('')||'<tr><td colspan="15" class="empty-state">Список группы пуст.</td></tr>';
 }
 function renderPhysical() {
   const position = new Map(students.map((student, index) => [student.id, index + 1]));
-  $('#physicalBody').innerHTML = physicalTests.map(item => `<tr><td>${position.get(item.student_id) || '—'}</td><td>${escapeHtml(item.name)}</td><td>${escapeHtml(item.test_category||'не указано')}</td><td>${escapeHtml(item.exercise)}</td><td>${escapeHtml(item.result)}</td><td>${escapeHtml(item.grade || 'Нет норматива')}</td><td>${escapeHtml(displayDate(item.record_date))}</td><td><button class="detail-button" data-physical="${item.id}">Изменить</button></td></tr>`).join('') || '<tr><td colspan="8" class="empty-state">Результаты испытаний пока не внесены.</td></tr>';
+  $('#physicalBody').innerHTML = physicalTests.map(item => `<tr><td>${position.get(item.student_id) || '—'}</td><td>${escapeHtml(item.name)}</td><td>${escapeHtml(item.test_category||'не указано')}</td><td>${escapeHtml(item.exercise)}</td><td>${escapeHtml(item.result)}</td><td>${escapeHtml(displayDate(item.record_date))}</td><td><button class="detail-button" data-legacy-test="${item.id}">Изменить</button></td></tr>`).join('') || '<tr><td colspan="7" class="empty-state">Результаты испытаний пока не внесены.</td></tr>';
 }
 function renderStats() {
   const total = students.length;
@@ -361,6 +363,7 @@ window.setActiveGroup = group => {
   if ($('#attendance').classList.contains('active-view') && activeDiscipline && !sportsAttendance.includes(activeDiscipline)) {
     loadAttendance();
   }
+  if ($('#physical.active-view, #attestation.active-view, #groupCard.active-view')) loadFitness();
   load().then(()=>toast(`Открыта группа ${window.groupDisplayName?.(group) || group}.`)).catch(()=>toast('Не удалось загрузить данные группы.'));
 };
 function resetAttendanceFlow() {
@@ -384,7 +387,8 @@ function go(view, mode, field) {
   if (!appSession || (view !== 'roleHome' && !teacherDetails && !workspaceSections[selectedRole].flat().some(([section])=>section===view))) return;
   document.querySelectorAll('.view').forEach(section => section.classList.toggle('active-view', section.id === view));
   $('#workspaceReturn').hidden = view === 'roleHome';
-  $('#groupPickerRow').hidden = !['dashboard','students','attendance','physical','achievements','groupCard','health'].includes(view);
+  $('#groupPickerRow').hidden = !['dashboard','students','attendance','physical','attestation','achievements','groupCard','health'].includes(view);
+  if (['physical','attestation','groupCard'].includes(view)) loadFitness();
   if (view === 'attendance') resetAttendanceFlow();
   if (view === 'reports') renderConsolidated().catch(error=>toast(error.message));
   if (view === 'teacherResults') {
@@ -421,7 +425,9 @@ const teacherReportColumns = [
   ['ВФСК «ГТО»',['gold','Золото'],['silver','Серебро'],['bronze','Бронза'],['gto','Всего']],
   ['Спортивный разряд и звание',['ms','МС'],['kms','КМС'],['rank1','I'],['rank2','II'],['rank3','III'],['rank','Всего']],
   ['Спортивные мероприятия',['athlete','Участник'],['volunteer','Волонтёр']],
-  ['Зачёт ФКиС',['credit','Зачёт'],['no_credit','Не зачёт']]
+  ['Зачёт ФКиС',['credit','Зачёт'],['no_credit','Не зачёт']],
+  ['Посещаемость сборной',['team_present','Посещений'],['team_total','Отметок']],
+  ['Посещаемость секции',['section_present','Посещений'],['section_total','Отметок']]
 ];
 let teacherReport, teacherReportRequest = 0, teacherReportGroups = false;
 let teacherFaculty = '';
@@ -481,7 +487,7 @@ async function loadArmadaResults(group = '', name = '') {
   $('#backToArmadaSummary').hidden = !details;
   $('#armadaResultsTitle').textContent = details ? `Студенты группы ${name}` : armadaGroupReportTitle;
   const tbody = $(details ? '#armadaGroupDetails tbody' : '#armadaSummary tbody');
-  const columns = details ? 7 : 9;
+  const columns = details ? 9 : 11;
   const message = value => `<tr><td class="empty-state" colspan="${columns}">${escapeHtml(value)}</td></tr>`;
   tbody.innerHTML = message('Загружаем данные…');
   try {
@@ -497,10 +503,15 @@ async function loadArmadaResults(group = '', name = '') {
       tbody.innerHTML = data.students.map(student=>{
         const {ranks,gto,teams,sections} = sportRecords(byStudent.get(student.id) || []);
         const distinctions = records => [...new Set(records.map(item=>item.distinction).filter(Boolean))].join(', ');
-        return `<tr>${cells([student.name,student.health,distinctions(gto),distinctions(ranks),membershipLines(teams,'team_name'),membershipLines(sections,'sport_type')])}<td><button class="detail-button" data-student="${Number(student.id)}" aria-label="Подробнее о студенте ${escapeHtml(student.name)}">Подробнее</button></td></tr>`;
+        const training = data.sport_attendance.filter(item=>item.student_id===student.id);
+        return `<tr>${cells([student.name,student.health,distinctions(gto),distinctions(ranks),membershipLines(teams,'team_name'),membershipLines(sections,'sport_type'),trainingAttendance(training,'Сборная команда'),trainingAttendance(training,'Спортивная секция')])}<td><button class="detail-button" data-student="${Number(student.id)}" aria-label="Подробнее о студенте ${escapeHtml(student.name)}">Подробнее</button></td></tr>`;
       }).join('') || message('В группе нет студентов.');
     } else {
-      tbody.innerHTML = data.rows.map(row=>`<tr>${cells([row.group_name,row.total,row.gto,row.ranks,row.athletes,row.volunteers,row.teams,row.sections])}<td><button class="detail-button" data-armada-group="${escapeHtml(row.group_code)}" data-group-name="${escapeHtml(row.group_name)}" aria-label="Подробнее о группе ${escapeHtml(row.group_name)}">Подробнее</button></td></tr>`).join('') || message('Группы пока не загружены.');
+      const attendance = (group,discipline)=>{
+        const item = data.sport_attendance.find(row=>row.group_code===group && row.discipline===discipline);
+        return item ? `${item.present} из ${item.total}` : '—';
+      };
+      tbody.innerHTML = data.rows.map(row=>`<tr>${cells([row.group_name,row.total,row.gto,row.ranks,row.athletes,row.volunteers,row.teams,row.sections,attendance(row.group_code,'Сборная команда'),attendance(row.group_code,'Спортивная секция')])}<td><button class="detail-button" data-armada-group="${escapeHtml(row.group_code)}" data-group-name="${escapeHtml(row.group_name)}" aria-label="Подробнее о группе ${escapeHtml(row.group_name)}">Подробнее</button></td></tr>`).join('') || message('Группы пока не загружены.');
     }
   } catch (error) {
     if (request === armadaResultsRequest) tbody.innerHTML = message(error.message);
@@ -521,6 +532,8 @@ function membershipLines(records, field) {
 }
 function renderStudentCard(data) {
   const s = data.student;
+  const assessment = data.fitness_assessment || {};
+  const grades = {2:'Неудовлетворительно',3:'Удовлетворительно',4:'Хорошо',5:'Отлично'};
   const {ranks,gto,teams,sections,athletes,volunteers} = sportRecords(data.achievements || []);
   const list = (items,key) => [...new Set(items.map(item=>item[key]).filter(Boolean))].join(', ');
   const marks = key => s[key] ? [s[key],s[key+'_date']&&displayDate(s[key+'_date'])].filter(Boolean).join(' · ') : '';
@@ -529,23 +542,29 @@ function renderStudentCard(data) {
   const sectionsData = [
     ['Исходные данные','Из утверждённых заявок студента',[
       ['ФИО',s.name],['Дата рождения',displayDate(s.birth_date)],['Учебная группа',s.display_code||s.group_code],
-      ['Группа здоровья',s.approved_health],['Адрес электронной почты',s.email],['ВФСК «ГТО» до поступления',s.prior_gto],
+      ['Группа здоровья',s.health || s.approved_health],['Адрес электронной почты',s.email],['ВФСК «ГТО» до поступления',s.prior_gto],
       ['Спортивное звание (разряд) до поступления',s.prior_rank],
       ['Спортивное достижение до поступления',s.achievement_text],['Вид спорта до поступления',s.sport_before]
     ]],
     ['Учебная деятельность','Электив из заявки студента, результаты из журнала преподавателя',[
       ['Элективная дисциплина ФКиС',Object.entries(data.electives || {}).map(([term,choice])=>`${term} семестр — ${choice}`).join('\n')],
-      ['Теория и методика ФКиС',marks('theory')],['Практика ФКиС',marks('practice')],
+      ['Теория и методика ФКиС',grades[assessment.theory_grade] || marks('theory')],['Практика ФКиС',marks('practice')],
       ['Посещаемость ФКиС',data.attendance?.total ? `${data.attendance.present || 0} из ${data.attendance.total} отмеченных занятий` : 'Отметок пока нет'],
+      ['Посещаемость в первом семестре',assessment.planned ? fitnessPercent(assessment) : '—'],
+      ['Техника безопасности',assessment.safety_briefed ? 'Ознакомлен' : 'Не ознакомлен'],
+      ['Итог по физической подготовленности',assessment.physical_status],
+      ['Зачёт с оценкой',assessment.credit_status],
       ['Физическая подготовленность',(data.physical_tests || []).map(item=>
         [item.test_category,`${item.exercise}: ${item.result}`,item.grade,displayDate(item.record_date)].filter(Boolean).join(' · ')).join('\n')]
     ]],
-    ['Внеучебная деятельность','По сведениям ССК «Армада»',[
+    ['Внеучебная деятельность','Данные ССК «Армада» и журнала посещаемости',[
       ['Вид спорта',list(ranks,'sport_type')],['ВФСК «ГТО»',list(gto,'distinction')],
       ['Спортивное звание (разряд)',list(ranks,'distinction')],
       ['Участие в спортивных мероприятиях (спортсмен)',events(athletes)],
       ['Участие в спортивных мероприятиях (волонтёр)',events(volunteers)],
-      ['Сборная команда',membershipLines(teams,'team_name')],['Спортивная секция',membershipLines(sections,'sport_type')]
+      ['Сборная команда',membershipLines(teams,'team_name')],['Спортивная секция',membershipLines(sections,'sport_type')],
+      ['Посещаемость сборной',trainingAttendance(data.sport_attendance || [],'Сборная команда')],
+      ['Посещаемость секции',trainingAttendance(data.sport_attendance || [],'Спортивная секция')]
     ]]
   ];
   return sectionsData.map(([title,source,fields])=>`<section class="student-card-section">
@@ -687,7 +706,7 @@ const tourByRole = {
   "Преподаватель кафедры ФВ":[
     {view:'teacherResults',target:'#teacherResultsTable',title:'Сводные данные',text:'Откройте факультет из списка. В сводке можно выбрать курс и перейти к учебным группам и карточкам студентов.'},
     {view:'attendance',target:'#attendanceSetup',title:'Журнал посещаемости',text:'Выберите дисциплину и занятие или спортивную деятельность и вид спорта, затем отметьте студентов.'},
-    {view:'physical',target:'.physical-setup',title:'Физическая подготовленность',text:'Выберите студента, упражнение, дату и внесите результат. Оценка появится после загрузки нормативной таблицы.'}
+    {view:'physical',target:'#fitnessResults',title:'Физическая подготовленность',text:'Нажмите на ячейку упражнения в строке студента, чтобы записать результат.'}
   ],
   "Сотрудник ССК «Армада»":[{view:'roleHome',target:'#roleHomeActions',title:'Ввод спортивных данных',text:'Раскройте «Ввод данных» и выберите нужную категорию. Форма откроется сразу.'},{view:'armadaResults',target:'#armadaSummary',title:'Результаты по группам',text:'Нажмите «Подробнее» в строке группы, чтобы увидеть студентов и открыть их карточки.'}],
   "Ответственный исполнитель кафедры ФВ":[{view:'approvals',target:'#approvalList',title:'Проверка заявок',text:'Подтвердите данные студента или верните их на исправление с причиной. Студент увидит решение в личном кабинете; письмо отправится при настроенном SMTP.'},{view:'health',target:'#healthBody',title:'Группа здоровья',text:'Выберите категорию здоровья для студента и сохраните изменение.'},{view:'reports',target:'#consolidatedBody',title:'Сводные данные',text:'Отчет сгруппирован по курсам и содержит только числовые показатели, без ФИО.'}],
@@ -697,7 +716,7 @@ const defaultTour = [
   {view:'dashboard',target:'.metric-grid',title:'Карточка группы',text:'Сводные показатели пересчитываются по выбранной группе и сохраненным данным.'},
   {view:'students',target:'#studentsBody',title:'Список студентов',text:'Состав загружен из списка ИСУ. Откройте карточку, чтобы просмотреть и изменить данные студента.'},
   {view:'attendance',target:'#attendanceSetup',title:'Посещаемость',text:'Сначала выберите дисциплину и подтвердите выбор. Затем установите дату, отметьте каждого студента и сохраните журнал.'},
-  {view:'physical',target:'.physical-setup',title:'Физическая подготовленность',text:'Выберите студента, дату и испытание. Запишите результат. Повторная запись того же упражнения за эту дату обновится.'},
+  {view:'physical',target:'#fitnessResults',title:'Физическая подготовленность',text:'Выберите упражнение в строке студента. Повторная запись того же упражнения за эту дату обновится.'},
   {view:'achievements',target:'.achievement-tabs',title:'Спортивные достижения',text:'Ведите спортивные разряды, ГТО, членство в сборной или секции и участие в мероприятиях. К записи можно приложить подтверждающий PDF.'},
   {view:'groupCard',target:'#groupRosterBody',title:'Карточка группы',text:'Ведомость показывает состав группы и подтвержденные показатели учета.'},
   {view:'reports',target:'#consolidatedBody',title:'Сводные данные',text:'Отчет сгруппирован по курсам и содержит только числовые показатели, без ФИО студентов.'}
@@ -708,7 +727,6 @@ document.addEventListener('click', async event => {
   const goButton = event.target.closest('[data-go]');
   const studentButton = event.target.closest('[data-student]');
   const achievementButton = event.target.closest('[data-achievement]');
-  const physicalButton = event.target.closest('[data-physical]');
   const filter = event.target.closest('[data-student-filter]');
   const closeButton = event.target.closest('[data-close]');
   const attendanceButton = event.target.closest('[data-set]');
@@ -728,7 +746,7 @@ document.addEventListener('click', async event => {
   if (event.target.closest('[data-teacher-groups]')) renderTeacherReport(true);
   if (teacherGroup) {
     go('groupCard');
-    $('#groupRosterBody').innerHTML = '<tr><td colspan="13" class="empty-state">Загружаем группу…</td></tr>';
+    $('#groupRosterBody').innerHTML = '<tr><td colspan="15" class="empty-state">Загружаем группу…</td></tr>';
     window.setActiveGroup(teacherGroup.dataset.teacherGroup);
   }
   if (healthGroup) openHealthDetails(healthGroup);
@@ -745,10 +763,6 @@ document.addEventListener('click', async event => {
   if (studentButton) studentCard(studentButton.dataset.student);
   if(healthSave){const studentId=Number(healthSave.dataset.saveHealth),health=$(`[data-health-student="${studentId}"]`).value;if(!health)return toast('Выберите группу здоровья.');try{await api('/api/student-health','PUT',{student_id:studentId,health});await load();toast('Группа здоровья сохранена.')}catch(error){toast(error.message)}}
   if (achievementButton) editAchievement(achievementButton.dataset.achievement);
-  if (physicalButton) {
-    const item=physicalTests.find(record=>record.id===Number(physicalButton.dataset.physical));
-    if(item){$('#physicalStudent').value=item.student_id;$('#physicalDate').value=isoDate(item.record_date)||item.record_date;$('#physicalCategory').value=item.test_category||'';$('#physicalExercise').value=item.exercise;$('#physicalResult').value=item.result;$('#physicalExercise').focus();scrollTo({top:0,behavior:'smooth'});}
-  }
   if (filter) {
     studentFilter=filter.dataset.studentFilter;
     document.querySelectorAll('[data-student-filter]').forEach(button=>button.classList.toggle('active',button===filter));
@@ -883,14 +897,7 @@ $('#saveAttendance').onclick=async()=>{
     updateAttendanceSave();
   }
 };
-$('#physicalDate').value=todayLocal();
 $('#lessonDate').value=todayLocal();
-$('#savePhysical').onclick=async()=>{
-  const exercise=$('#physicalExercise').value.trim(),result=$('#physicalResult').value.trim(),studentId=Number($('#physicalStudent').value),test_category=$('#physicalCategory').value;
-  if(!studentId||!test_category||!exercise||!result)return toast('Выберите студента, группу испытания и укажите упражнение с результатом.');
-  try { await api('/api/physical-tests','POST',{student_id:studentId,record_date:$('#physicalDate').value,test_category,exercise,result}); $('#physicalCategory').value=''; $('#physicalExercise').value=''; $('#physicalResult').value=''; await load(); toast('Результат физической подготовленности сохранен.'); }
-  catch(error) { toast(error.message); }
-};
 $('#healthElectiveForm').onsubmit = event => {
   event.preventDefault();
   const button = $('#submitStudentData');
@@ -999,7 +1006,7 @@ $('#saveGroupOrganizer').onclick=async()=>{try{await api('/api/group-organizer',
 $('#tourNext').onclick=()=>{step===tour.length-1?closeGuide():(step++,updateTour());};
 $('#tourSkip').onclick=$('#closeTour').onclick=closeGuide;
 addEventListener('resize',()=>!$('#tourMask').hidden&&placeTourSpotlight());
-for (const id of ['saveAchievement','saveAchievementEdit','saveStudent','saveStudentEdit','savePhysical','saveGroupOrganizer']) {
+for (const id of ['saveAchievement','saveAchievementEdit','saveStudent','saveStudentEdit','saveGroupOrganizer']) {
   const button = $('#'+id), action = button.onclick;
   button.onclick = event => runFormAction(button, () => action(event)).catch(error => toast(error.message));
 }

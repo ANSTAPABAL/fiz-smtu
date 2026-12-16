@@ -102,6 +102,18 @@ CREATE INDEX idx_students_group ON public.students(group_code);
 CREATE INDEX idx_student_submissions_status ON public.student_submissions(status, created_at);
 CREATE UNIQUE INDEX idx_students_isu_id ON public.students(isu_id) WHERE isu_id IS NOT NULL;
 
+CREATE TABLE public.fitness_periods (
+  group_code text PRIMARY KEY REFERENCES public.academic_groups(group_code),
+  starts_on date NOT NULL,
+  ends_on date NOT NULL,
+  lesson_total integer NOT NULL
+);
+
+CREATE TABLE public.fitness_assessments (
+  student_id bigint PRIMARY KEY REFERENCES public.students(id),
+  settings text NOT NULL
+);
+
 ALTER TABLE public.academic_groups ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.students ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.attendance_log ENABLE ROW LEVEL SECURITY;
@@ -109,6 +121,9 @@ ALTER TABLE public.achievements ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.physical_tests ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.student_accounts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.student_submissions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.fitness_periods ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.fitness_assessments ENABLE ROW LEVEL SECURITY;
 
 REVOKE ALL ON TABLE public.academic_groups, public.students, public.attendance_log, public.achievements, public.physical_tests, public.student_accounts, public.student_submissions FROM anon, authenticated;
+REVOKE ALL ON TABLE public.fitness_periods, public.fitness_assessments FROM anon, authenticated;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated;

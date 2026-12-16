@@ -258,3 +258,49 @@ class StudentWorkflowTest(unittest.TestCase):
                 request("/api/attendance", data=marks, cookie=teacher)
                 saved, _ = request(roster_url, cookie=teacher)
                 self.assertEqual([row["id"] for row in saved["students"] if row["present"]], [student_id])
+
+            card, _ = request(f"/api/student-card/{student_id}", cookie=teacher)
+            self.assertEqual({row["lesson_type"]:row["present"] for row in card["sport_attendance"]},
+                             {"Тренировка":0,"Сборная":1,"Плавание":1})
+            armada_sports, _ = request("/api/armada-results", cookie=armada)
+            self.assertEqual({row["discipline"]:(row["present"],row["total"]) for row in armada_sports["sport_attendance"]},
+                             {"Сборная команда":(2,2),"Спортивная секция":(1,2)})
+
+            period = {"group":"demo","starts_on":"2026-09-01","ends_on":"2026-12-31","lesson_total":5}
+            request("/api/fitness-period", data=period, cookie=teacher)
+            settings = {"group":"demo","student_id":student_id,"theory_grade":4,"norm_profile":"girls",
+                        "safety_briefed":True,"medical_clearance":True}
+            request("/api/fitness-assessment", 403, settings, student)
+            request("/api/fitness-assessment", data=settings, cookie=teacher)
+            fitness_url = "/api/fitness-assessment?group=demo"
+            for exercise,result in (("bend","11"),("pushup","12"),("run60","10,0"),("run1000","4:20"),
+                                    ("situp60","35"),("pull_low","8")):
+                request("/api/physical-tests", data={"student_id":student_id,"exercise_id":exercise,
+                    "record_date":"2026-11-25","result":result}, cookie=teacher)
+            request("/api/physical-tests", 400, {"student_id":student_id,"exercise_id":"run2000",
+                    "record_date":"2026-11-25","result":"12:75"}, teacher)
+            for day in ("2026-12-01","2026-12-02","2026-12-03"):
+                request("/api/attendance", data={"discipline":server.FITNESS_DISCIPLINES[0],"lesson_type":"Семинар",
+                    "lesson_date":day,"items":[{"id":student_id,"present":True}]}, cookie=teacher)
+            data, _ = request(fitness_url, cookie=teacher)
+            assessed = next(row for row in data["students"] if row["id"]==student_id)
+            self.assertEqual(len(data["exercises"]),17)
+            self.assertEqual(assessed["best_tests"]["pull_low"]["grade"],3)
+            self.assertEqual(assessed["best_qualities"]["1"],5)
+            self.assertEqual((assessed["physical_grade"],assessed["theory_grade"],assessed["credit_grade"]), (5,4,5))
+            self.assertEqual((assessed["present"],assessed["planned"],assessed["percent"]), (4,5,80))
+            card, _ = request(f"/api/student-card/{student_id}", cookie=teacher)
+            self.assertEqual(card["fitness_assessment"]["credit_grade"],5)
+            self.assertTrue(card["fitness_assessment"]["safety_briefed"])
+            report, _ = request(base_url, cookie=teacher)
+            self.assertEqual((report["totals"]["team_present"],report["totals"]["section_present"],report["totals"]["credit"]), (2,1,1))
+            request("/api/fitness-period", data=dict(period,lesson_total=6), cookie=teacher)
+            below, _ = request(fitness_url, cookie=teacher)
+            assessed = next(row for row in below["students"] if row["id"]==student_id)
+            self.assertIsNone(assessed["credit_grade"])
+            self.assertEqual(assessed["credit_status"],"Посещаемость ниже 80%")
+            request("/api/fitness-period", data=period, cookie=teacher)
+            request("/api/fitness-assessment", data=dict(settings,gto_exempt=True), cookie=teacher)
+            card, _ = request(f"/api/student-card/{student_id}", cookie=teacher)
+            self.assertIsNone(card["fitness_assessment"]["credit_grade"])
+            self.assertEqual(card["fitness_assessment"]["physical_status"],"Освобождён по ГТО")

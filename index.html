@@ -6,7 +6,7 @@
   <meta name="description" content="Учет физической культуры и спорта студентов СПбГМТУ" />
   <title>ФКиС - СПбГМТУ</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
-  <link rel="stylesheet" href="styles.css?v=attendance-rosters" />
+  <link rel="stylesheet" href="styles.css?v=fitness-fos" />
 </head>
 <body>
   <header class="topbar">
@@ -67,11 +67,56 @@
       </section>
 
       <section id="physical" class="view">
-        <div class="breadcrumbs">Главная <span>/</span> Физическая подготовленность</div>
-        <div class="page-heading"><div><h1>Физическая подготовленность</h1><p>Результаты испытаний студентов группы <span data-group-label>0905</span></p></div></div>
-        <article class="panel attendance-setup physical-setup"><div><p class="eyebrow">Новый результат</p><h2>Запись испытания</h2><p class="muted">Оценка появится после загрузки официальной таблицы нормативов кафедры (с учётом пола и возраста).</p><div class="form-grid"><label>Дата<input id="physicalDate" type="date" /></label><label>Студент<select id="physicalStudent"></select></label><label>Группа испытаний<select id="physicalCategory"><option value="">Выберите группу</option><option>Сила</option><option>Быстрота</option><option>Выносливость</option><option>Гибкость</option><option>Прикладной навык</option></select></label><label>Физическое упражнение<input id="physicalExercise" list="exerciseOptions" placeholder="Например, бег 100 м" /><datalist id="exerciseOptions"><option>Подтягивание на перекладине</option><option>Рывок гири</option><option>Отжимания</option><option>Бег 60 м</option><option>Бег 100 м</option><option>Бег 1000 м</option><option>Бег 2000 м</option><option>Бег 3000 м</option><option>Прыжок в длину с места</option><option>Наклон вперед из положения стоя</option><option>Челночный бег</option></datalist></label><label>Результат<input id="physicalResult" placeholder="Значение и единица измерения" /></label></div></div><button class="primary-button" id="savePhysical">Записать результат</button></article>
-        <article class="panel table-panel"><div class="panel-head"><div><h2>Результаты группы</h2><p>Группа испытаний, упражнение, результат, оценка и дата</p></div></div><div class="table-wrap"><table><thead><tr><th>№</th><th>Студент</th><th>Группа испытаний</th><th>Упражнение</th><th>Результат</th><th>Оценка</th><th>Дата</th><th></th></tr></thead><tbody id="physicalBody"></tbody></table></div></article>
+        <div class="page-heading"><div><h1>Физическая подготовленность</h1><p>Учебная группа <span data-group-label>0905</span> · первый семестр</p></div></div>
+        <p id="fitnessStatus" role="status"></p>
+        <div class="panel table-wrap fitness-scroll" tabindex="0" role="region" aria-label="Результаты испытаний по ФОС">
+          <table id="fitnessResults" class="fitness-table"></table>
+        </div>
+        <details class="panel legacy-fitness">
+          <summary>Все записи испытаний, включая прежние</summary>
+          <div class="table-wrap"><table><thead><tr><th>№</th><th>Студент</th><th>Группа испытаний</th><th>Упражнение</th><th>Результат</th><th>Дата</th><th>Действие</th></tr></thead><tbody id="physicalBody"></tbody></table></div>
+        </details>
+
+        <dialog id="fitnessResultDialog" class="assessment-dialog">
+          <form id="fitnessResultForm">
+            <h2>Запись испытания</h2>
+            <p id="fitnessResultContext"></p>
+            <label>Дата <input id="physicalDate" type="date" required></label>
+            <label>Результат <input id="physicalResult" required maxlength="24"></label>
+            <div class="modal-actions"><button type="button" class="secondary-button" data-dismiss-dialog>Отмена</button><button type="submit" class="primary-button" id="savePhysical">Сохранить</button></div>
+          </form>
+        </dialog>
       </section>
+
+      <section id="attestation" class="view">
+        <div class="page-heading"><div><h1>Аттестация студента</h1><p>Учебная группа <span data-group-label>0905</span> · первый семестр</p></div></div>
+        <form class="panel fitness-period" id="fitnessPeriodForm">
+          <label>Начало семестра <input id="fitnessStart" type="date" required></label>
+          <label>Конец семестра <input id="fitnessEnd" type="date" required></label>
+          <label>Занятий по плану <input id="fitnessTotal" type="number" min="1" max="500" required></label>
+          <button type="submit" class="primary-button" id="saveFitnessPeriod">Сохранить параметры</button>
+        </form>
+        <p id="assessmentStatus" role="status"></p>
+        <div class="panel table-wrap fitness-scroll" tabindex="0" role="region" aria-label="Таблица аттестации">
+          <table class="fitness-table">
+            <thead><tr><th>№</th><th>ФИО</th><th>Группа здоровья</th><th>Техника безопасности</th><th>Посещаемость занятий</th><th>Оценка ТиМФКиС</th><th>Физическая подготовленность</th><th>Зачёт с оценкой</th><th>Действие</th></tr></thead>
+            <tbody id="assessmentBody"></tbody>
+          </table>
+        </div>
+        <dialog id="assessmentDialog" class="assessment-dialog">
+          <form id="assessmentForm">
+            <h2 id="assessmentName"></h2>
+            <div class="form-grid">
+              <label>Оценка ТиМФКиС <select id="assessmentTheory"><option value="">Не выставлена</option></select></label>
+              <label>Профиль нормативов <select id="assessmentProfile"><option value="">Выберите</option><option value="boys">Юноши</option><option value="girls">Девушки</option></select></label>
+            </div>
+            <label class="inline-check"><input id="assessmentSafety" type="checkbox"> Инструктаж по технике безопасности пройден</label>
+            <label class="inline-check"><input id="assessmentClearance" type="checkbox"> Меддопуск к занятиям и испытаниям подтверждён</label>
+            <label class="inline-check"><input id="assessmentGto" type="checkbox"> Нормативы ГТО сданы в период обучения по возрастной ступени</label>
+            <fieldset id="assessmentAllowed" hidden><legend>Разрешённые испытания для ПМГ и СМГ</legend><div></div></fieldset>
+            <div class="modal-actions"><button type="button" class="secondary-button" data-dismiss-dialog>Отмена</button><button type="submit" class="primary-button" id="saveAssessment">Сохранить</button></div>
+          </form>
+        </dialog>
 
       <section id="achievements" class="view">
         <div class="breadcrumbs">Главная <span>/</span> Достижения</div>
@@ -83,7 +128,7 @@
         <button class="text-button" data-go="teacherResults">← К сводке по учебным группам</button>
         <div class="breadcrumbs">Главная <span>/</span> Результаты <span>/</span> Карточка группы</div>
         <div class="page-heading"><div><h1>Карточка группы <span data-group-label>0905</span></h1><p>Сводная ведомость группы · данные только для просмотра</p></div><div class="heading-actions"><button class="secondary-button" data-go="students">Открыть список студентов</button><button class="secondary-button" id="exportGroupRoster">⇩ Скачать XLSX</button></div></div>
-        <article class="panel table-panel"><div class="panel-head"><div><h2>Состав и учет группы</h2><p>Оценки, здоровье и спортивные достижения</p></div></div><div class="table-wrap"><table><thead><tr><th>№ п/п</th><th>Фамилия, инициалы</th><th>Группа здоровья</th><th>ТиМ ФКиС</th><th>Практика ФКиС</th><th>Общая оценка ФКиС</th><th>Сборная команда</th><th>ВФСК «ГТО»</th><th>Спортивное звание (разряд)</th><th>Спортивное достижение</th><th>Участник</th><th>Волонтер</th><th>Карточка студента</th></tr></thead><tbody id="groupRosterBody"></tbody></table></div><div class="group-organizer"><label for="groupOrganizerName">Спортивный организатор группы</label><input id="groupOrganizerName" maxlength="160" placeholder="Фамилия Имя Отчество" /><button class="secondary-button" id="saveGroupOrganizer">Сохранить</button></div></article>
+        <article class="panel table-panel"><div class="panel-head"><div><h2>Состав и учет группы</h2><p>Оценки, здоровье и спортивные достижения</p></div></div><div class="table-wrap"><table><thead><tr><th>№ п/п</th><th>Фамилия, инициалы</th><th>Группа здоровья</th><th>ТиМ ФКиС</th><th>Практика ФКиС</th><th>Общая оценка ФКиС</th><th>Сборная команда</th><th>Посещаемость сборной</th><th>Посещаемость секции</th><th>ВФСК «ГТО»</th><th>Спортивное звание (разряд)</th><th>Спортивное достижение</th><th>Участник</th><th>Волонтер</th><th>Карточка студента</th></tr></thead><tbody id="groupRosterBody"></tbody></table></div><div class="group-organizer"><label for="groupOrganizerName">Спортивный организатор группы</label><input id="groupOrganizerName" maxlength="160" placeholder="Фамилия Имя Отчество" /><button class="secondary-button" id="saveGroupOrganizer">Сохранить</button></div></article>
       </section>
 
       <section id="teacherResults" class="view">
@@ -112,10 +157,10 @@
       <section id="armadaResults" class="view">
         <div class="page-heading"><h1 id="armadaResultsTitle">Сводная таблица ССК «Армада» по учебным группам</h1><button id="backToArmadaSummary" class="secondary-button" hidden>← К сводке</button></div>
         <article class="panel table-wrap" id="armadaSummary">
-          <table><thead><tr><th>Учебная группа</th><th>Студентов</th><th>Знаков ГТО</th><th>Разрядов и званий</th><th>Участий спортсменом</th><th>Участий волонтёром</th><th>Студентов в сборной</th><th>Студентов в секции</th><th></th></tr></thead><tbody></tbody></table>
+          <table><thead><tr><th>Учебная группа</th><th>Студентов</th><th>Знаков ГТО</th><th>Разрядов и званий</th><th>Участий спортсменом</th><th>Участий волонтёром</th><th>Студентов в сборной</th><th>Студентов в секции</th><th>Посещаемость сборной</th><th>Посещаемость секции</th><th></th></tr></thead><tbody></tbody></table>
         </article>
         <article class="panel table-wrap" id="armadaGroupDetails" hidden>
-          <table><thead><tr><th>Студент</th><th>Группа здоровья</th><th>ГТО</th><th>Разряд или звание</th><th>Сборная команда и часы</th><th>Спортивная секция и часы</th><th></th></tr></thead><tbody></tbody></table>
+          <table><thead><tr><th>Студент</th><th>Группа здоровья</th><th>ГТО</th><th>Разряд или звание</th><th>Сборная команда и часы</th><th>Спортивная секция и часы</th><th>Посещаемость сборной</th><th>Посещаемость секции</th><th></th></tr></thead><tbody></tbody></table>
         </article>
       </section>
 
@@ -147,7 +192,8 @@
   <div class="tour-mask" id="tourMask" hidden aria-live="polite"><div class="tour-spotlight" id="tourSpotlight"></div><div class="tour-card"><span class="tour-count" id="tourCount">1 из 4</span><button class="close-modal" id="closeTour" aria-label="Закрыть обучение">×</button><h2 id="tourTitle"></h2><p id="tourText"></p><div class="tour-actions"><button class="link-button" id="tourSkip">Пропустить</button><button class="primary-button" id="tourNext">Далее</button></div></div></div>
   <div class="toast" id="toast" role="status"></div>
   <script src="form-actions.js?v=20261012"></script>
-  <script src="app.js?v=attendance-rosters"></script>
+  <script src="fitness-assessment.js?v=fitness-fos"></script>
+  <script src="app.js?v=fitness-fos"></script>
   <script src="group-picker.js?v=20261010-workspace"></script>
   <script src="achievement-filters.js?v=20260923-categories"></script>
 </body>
